@@ -1,0 +1,36 @@
+Commons Clause License Condition v1.0
+
+The Software is provided to you by the Licensor under the License, as
+defined below, subject to the following condition.
+
+Without limiting other conditions in the License, the grant of rights
+under the License will not include, and the License does not grant to
+you, the right to Sell the Software.
+
+For purposes of the foregoing, "Sell" means practicing any or all of
+the rights granted to you under the License to provide to third parties,
+for a fee or other consideration (including without limitation fees for
+hosting or consulting/support services related to the Software), a
+product or service whose value derives, entirely or substantially, from
+the functionality of the Software. Any license notice or attribution
+required by the License must also include this Commons Clause License
+Condition notice.
+
+Software: AuthCore
+
+License: Apache License, Version 2.0 (see the LICENSE file)
+
+Licensor: PotenFYR Studios
+
+Human-Readable Summary (not part of the license):
+
+  This project is dual-file licensed: LICENSE holds the Apache License 2.0,
+  and this file holds the Commons Clause condition that applies on top of it.
+
+  You are free to fork, modify, and use this software for free, for any
+  purpose - including commercial use, and building products or services
+  around it. You may NOT, however, sell the software itself (or a
+  product or service whose value derives entirely or substantially from
+  the functionality of this software) as a paid product.
+
+  Licensor: PotenFYR Studios (https://github.com/PotenFYR-Studios)
