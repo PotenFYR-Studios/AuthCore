@@ -93,7 +93,7 @@ Each released jar is dual-role: a native **Fabric / Forge / NeoForge** server mo
 
 | Area | Change |
 |:---|:---|
-| **Lobby help dialog** | On Minecraft 1.21.6+, unauthenticated players get a help screen with the server's password rules, privacy tips and their time limit. See [Player Sign-In & Privacy](#-player-sign-in--privacy) |
+| **Lobby help dialog** | On by default. On Minecraft 1.21.6+, unauthenticated players get a help screen with the server's password rules, privacy tips and their time limit. See [Player Sign-In & Privacy](#-player-sign-in--privacy) |
 | **Forge 1.18 → 26.3** | Three new Forge jars cover 1.20.2 – 1.20.4, 1.20.6 – 1.21.11 and 26.1 – 26.3 |
 | **Premium on offline-mode servers** | Verified premium players skip the lobby and keep their real skin. Real Mojang UUIDs are opt-in |
 | **Stricter premium protection** | On offline-mode servers, a premium account without a password can only be joined by its verified owner, even while verification is unavailable |
@@ -161,7 +161,7 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 
 ## 🔐 Player Sign-In & Privacy
 
-Players who still need to log in or register wait in the limbo lobby, where chat prompts show the exact command to use. On **Minecraft 1.21.6 and later**, AuthCore also opens a help screen:
+Players who still need to log in or register wait in the limbo lobby, where chat prompts show the exact command to use. On **Minecraft 1.21.6 and later**, AuthCore also opens a help screen. It is **on by default** and needs no setup; there is currently no setting to turn it off.
 
 | Button | Shown to | What it shows |
 |:---|:---|:---|
@@ -356,6 +356,7 @@ All features in AuthCore are **modular and optional**. Zero setup is required fo
 | **Persistent Sessions** | `session.enable-sessions` | Enhances player UX by remembering verified logins on reconnect from the same IP | `session { enable-sessions = true }` |
 | **ClientGuard Risk Engine** | `session.client-guard` | Detects macro injection, ghost clients, and packet floods using 0-100 risk scores | `session { client-guard { enabled = true } }` |
 | **AuthIntelligence** | `session.auth-intelligence` | Identifies credential stuffing bursts, multi-account bot farms, and IP rotation | `session { auth-intelligence { ... } }` |
+| **Lobby Help Dialog** (1.21.6+) | Always on | Shows password rules, privacy tips and the time limit to players who still need to log in or register | None needed. Its content follows `password-rules.conf` and `lobby { timeout { ... } }` |
 | **Network Rate Limits** | `session.rate-limit` | Absorbs connection and login floods per IP address without crashing the main thread | `session { rate-limit { enabled = true } }` |
 | **CIDR IP Rules** | `ip-rules.conf` | Explicitly whitelist or blacklist IPv4/IPv6 addresses and CIDR ranges (e.g. VPN/hosting ranges); any `allow` line switches to whitelist mode | `deny 45.155.0.0/16` · `deny 2001:db8::/32` |
 | **Network-Wide SSO** | `session.sso` + Redis | Single sign-on across multi-server proxy networks; authenticate once, play anywhere | `database { redis { enabled = true } }` + `sso { enabled = true }` |
