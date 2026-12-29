@@ -39,8 +39,9 @@ pluginManagement {
 
 plugins {
     // 1.12.7+ is required for the Minecraft 26.3 pack-format map (26.3 support).
-    id("gg.meza.stonecraft") version "1.14.+"
-    id("dev.kikugie.stonecutter") version "0.9.+"
+    // Exact versions: a "+" needs a live version listing, and one failed lookup is cached for every retry.
+    id("gg.meza.stonecraft") version "1.14.6"
+    id("dev.kikugie.stonecutter") version "0.9.8"
     // Auto-downloads the JDK toolchains required by each version group
     // (17 for G1, 21 for G2, 25 for G3) when they are not installed locally.
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
