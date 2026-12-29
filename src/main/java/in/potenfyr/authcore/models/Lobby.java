@@ -246,20 +246,21 @@ public class Lobby {
     }
 
     static void show(ServerPlayer player, boolean registered, int timeoutMs) {
+      var settings = AuthCoreServer.config.lobby.helpDialog;
+      if (!settings.shownTo(registered)) return;
+      var text = AuthCoreServer.messages.promptUserHelpDialog;
       var buttons = new java.util.ArrayList<net.minecraft.server.dialog.ActionButton>();
-      if (!registered)
-        buttons.add(help("Password rules", AuthCoreServer.config.passwordRules.registrationChecklist()));
-      buttons.add(help("Privacy tips",
-          "Check the server address before signing in. Use a unique password for this server. "
-              + "Never share your password, verification codes or recovery codes with staff. "
-              + "Commands may be saved in client history or server logs."));
-      String body = "Close this screen and follow the account prompt in chat. "
-          + "Never send a password as a chat message. Commands may be saved.";
-      if (timeoutMs > 0) body += "\n\nTime limit from entry: " + TimeManager.toDuration(timeoutMs);
-      var data = page(registered ? "AuthCore • Sign in" : "AuthCore • Create an account", body);
-      player.openDialog(net.minecraft.core.Holder.direct(
-          new net.minecraft.server.dialog.MultiActionDialog(
-              data, buttons, java.util.Optional.of(done()), buttons.size())));
+      for (String[] entry : settings.pages(registered, AuthCoreServer.config.passwordRules, text))
+        buttons.add(help(entry[0], entry[1]));
+      String body = text.text;
+      if (settings.showTimeLimit && timeoutMs > 0)
+        body += "\n\n" + text.timeLimit.replace("%1$s", TimeManager.toDuration(timeoutMs));
+      var data = page(registered ? text.loginTitle : text.registerTitle, body);
+      // A dialog with a button list must have at least one entry.
+      player.openDialog(net.minecraft.core.Holder.direct(buttons.isEmpty()
+          ? new net.minecraft.server.dialog.NoticeDialog(data, done())
+          : new net.minecraft.server.dialog.MultiActionDialog(
+              data, buttons, java.util.Optional.of(done()), Math.min(2, buttons.size()))));
     }
   }
   /*?}*/

@@ -27,7 +27,10 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 Added:
 
-- **Lobby help dialog on Minecraft 1.21.6 and later.** New players can read the server's current
+- **Lobby help dialog on Minecraft 1.21.6 and later.** Enabled by default.
+  Choose who sees it and which items appear in `lobby.conf` under `lobby.help-dialog`.
+  Customize the wording or add a page under `prompt-user-help-dialog` in the messages file.
+  New players can read the server's current
   password rules, and everyone can read privacy tips and the login time limit. The dialog collects
   no input, runs no command and does not pause the timer. The chat prompts are unchanged.
 - **Experimental 26.4.1 build targets** for Fabric, Forge and NeoForge (`-Pinclude2641`). They are

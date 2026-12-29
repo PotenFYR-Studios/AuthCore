@@ -170,13 +170,55 @@ public class AuthCoreSecurityTests {
     rules.length.min = 12;
     rules.length.max = 48;
     rules.digits.enabled = false;
-    String guide = rules.registrationChecklist();
+    var text = new in.potenfyr.authcore.models.Messages.HelpDialog();
+    String guide = rules.registrationChecklist(text);
     check("registration guide reflects custom bounds", guide.contains("12–48"));
     check("disabled digit requirement omitted", !guide.contains("Digits"));
     check("guide includes enabled letter rules", guide.contains("A-Z") && guide.contains("a-z"));
     rules.upperCase.enabled = rules.lowerCase.enabled = rules.length.enabled = false;
     check("nonblank guidance remains without complexity rules",
-        rules.registrationChecklist().contains("nonblank") && !rules.registrationChecklist().contains("\n"));
+        rules.registrationChecklist(text).contains("nonblank")
+            && !rules.registrationChecklist(text).contains("\n"));
+
+    var dialog = new Config.Lobby.HelpDialog();
+    check("help is on by default for everyone", dialog.shownTo(true) && dialog.shownTo(false));
+    check("new players get rules and privacy", dialog.pages(false, rules, text).size() == 2);
+    check("returning players get privacy only", dialog.pages(true, rules, text).size() == 1);
+    text.customButton = "Server rules";
+    check("custom page needs its text", dialog.pages(true, rules, text).size() == 1);
+    text.customText = "Be kind";
+    check("custom page is added last",
+        "Server rules".equals(dialog.pages(true, rules, text).get(1)[0]));
+    dialog.showPasswordRules = dialog.showPrivacyTips = false;
+    check("built-in pages can be hidden", dialog.pages(false, rules, text).size() == 1);
+    dialog.forReturningPlayers = false;
+    check("returning players can be skipped", !dialog.shownTo(true) && dialog.shownTo(false));
+    dialog.enabled = false;
+    check("help can be turned off", !dialog.shownTo(false));
+
+    for (String lang : new String[] {"de", "es", "fr", "pt", "ru", "zh"}) {
+      boolean ok = false;
+      try {
+        var path = java.nio.file.Path.of(System.getProperty("authcore.test.repo"),
+            "src/main/resources/assets/authcore/lang/messages-" + lang + ".conf");
+        var node = org.spongepowered.configurate.hocon.HoconConfigurationLoader.builder()
+            .path(path).build().load().node("prompt-user-help-dialog");
+        // Configurate adds defaults for missing optional fields during deserialization.
+        boolean translated = node.childrenMap().keySet().containsAll(java.util.List.of(
+            "login-title", "register-title", "text", "time-limit", "rules-button", "rules-text",
+            "rule-length", "rule-uppercase", "rule-lowercase", "rule-digits", "privacy-button",
+            "privacy-text"));
+        var loaded = node.get(in.potenfyr.authcore.models.Messages.HelpDialog.class);
+        var english = new in.potenfyr.authcore.models.Messages.HelpDialog();
+        ok = translated && loaded != null
+            && loaded.timeLimit.contains("%1$s")
+            && !loaded.privacyText.equals(english.privacyText)
+            && !loaded.rulesButton.equals(english.rulesButton);
+      } catch (java.io.IOException err) {
+        System.out.println(err);
+      }
+      check("help dialog translated: " + lang, ok);
+    }
 
     var timeout = new Config.Lobby.Timeout();
     timeout.timeInMs = 1000;

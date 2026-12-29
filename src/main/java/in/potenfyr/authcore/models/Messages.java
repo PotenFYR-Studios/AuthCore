@@ -2775,7 +2775,76 @@ public class Messages {
         }
       };
 
+  @Comment(
+      """
+            Help screen for players in the login lobby (Minecraft 1.21.6+).
+            • Turn it or its parts off in lobby.conf: help-dialog""")
+  public HelpDialog promptUserHelpDialog = new HelpDialog();
+
   // ==================== Inner Classes ====================
+
+  /** Text of the lobby help screen. Its on/off switches are in lobby.conf (help-dialog). */
+  @ConfigSerializable
+  public static class HelpDialog {
+
+    @Comment("Title for registered players.")
+    public String loginTitle =
+        "AuthCore • Sign in";
+
+    @Comment("Title for new players.")
+    public String registerTitle =
+        "AuthCore • Create an account";
+
+    @Comment("Main text.")
+    public String text =
+        "Close this screen and follow the account prompt in chat. Never send a password as a chat message. Commands may be saved.";
+
+    @Comment("Time limit line. %1$s = the time.")
+    public String timeLimit =
+        "Time limit from entry: %1$s";
+
+    @Comment("Password rules button.")
+    public String rulesButton =
+        "Password rules";
+
+    @Comment("First line of the password rules.")
+    public String rulesText =
+        "Choose a unique, nonblank password.";
+
+    @Comment("Rule label: the allowed range is added after it.")
+    public String ruleLength =
+        "Length";
+
+    @Comment("Rule label.")
+    public String ruleUppercase =
+        "Uppercase (A-Z)";
+
+    @Comment("Rule label.")
+    public String ruleLowercase =
+        "Lowercase (a-z)";
+
+    @Comment("Rule label.")
+    public String ruleDigits =
+        "Digits";
+
+    @Comment("Privacy tips button.")
+    public String privacyButton =
+        "Privacy tips";
+
+    @Comment("Privacy tips text.")
+    public String privacyText =
+        "Check the server address before signing in. Use a unique password for this server. Never share your password, verification codes or recovery codes with staff. Commands may be saved in client history or server logs.";
+
+    @Comment(
+        """
+                Your own extra button, for example "Server rules".
+                • Shown only when both custom-button and custom-text are filled in.
+                • Use \\n for a new line.""")
+    public String customButton = "";
+
+    @Comment("Text shown by your own extra button.")
+    public String customText = "";
+  }
 
   @ConfigSerializable
   public static class KickTemplate extends ColTemplate {

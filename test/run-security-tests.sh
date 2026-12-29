@@ -144,11 +144,11 @@ javac -encoding UTF-8 -cp "$CP_NATIVE" -d "$OUT_NATIVE" \
 # avoids a Windows drive-letter classpath entry being rewritten by MSYS at launch.
 if command -v cygpath >/dev/null 2>&1; then
   (cd "$OUT" && java -cp ".;$CP_NATIVE" CredentialPrivacyTest "$(cygpath -w "$REPO")")
-  (cd "$OUT" && java -cp ".;$CP_NATIVE" in.potenfyr.authcore.proxy.AuthStateTest && java -cp ".;$CP_NATIVE" AuthCoreSecurityTests)
+  (cd "$OUT" && java -cp ".;$CP_NATIVE" in.potenfyr.authcore.proxy.AuthStateTest && java "-Dauthcore.test.repo=$(cygpath -w "$REPO")" -cp ".;$CP_NATIVE" AuthCoreSecurityTests)
 else
   java -cp "$FULL_CP_NATIVE" CredentialPrivacyTest "$REPO"
   java -cp "$FULL_CP_NATIVE" in.potenfyr.authcore.proxy.AuthStateTest
-  java -cp "$FULL_CP_NATIVE" AuthCoreSecurityTests
+  java "-Dauthcore.test.repo=$REPO" -cp "$FULL_CP_NATIVE" AuthCoreSecurityTests
 fi
 
 # Dialogs exist from 1.21.6. Forge and NeoForge cannot bootstrap the registries without their loader.

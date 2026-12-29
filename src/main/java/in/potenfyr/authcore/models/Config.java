@@ -1464,12 +1464,12 @@ public class Config {
   @ConfigSerializable
   public static class PasswordRules {
 
-    public String registrationChecklist() {
-      StringBuilder text = new StringBuilder("Choose a unique, nonblank password.");
-      appendRule(text, "Length", length);
-      appendRule(text, "Uppercase (A-Z)", upperCase);
-      appendRule(text, "Lowercase (a-z)", lowerCase);
-      appendRule(text, "Digits", digits);
+    public String registrationChecklist(Messages.HelpDialog labels) {
+      StringBuilder text = new StringBuilder(labels.rulesText);
+      appendRule(text, labels.ruleLength, length);
+      appendRule(text, labels.ruleUppercase, upperCase);
+      appendRule(text, labels.ruleLowercase, lowerCase);
+      appendRule(text, labels.ruleDigits, digits);
       return text.toString();
     }
 
@@ -1751,6 +1751,52 @@ public class Config {
                 Dynamic login timeout adjustments based on player latency/ping.
                 • Gives high-ping players more time to authenticate.""")
     public Timeout timeout = new Timeout();
+
+    @Comment(
+        """
+                Help screen for players who still have to log in or register.
+                • Needs Minecraft 1.21.6 or later. Older versions only use the chat prompts.
+                • All of its text is in the messages file: prompt-user-help-dialog.""")
+    public HelpDialog helpDialog = new HelpDialog();
+
+    /** Settings for the lobby help screen. */
+    @ConfigSerializable
+    public static class HelpDialog {
+
+      @Comment("Open the help screen. Default: true")
+      public boolean enabled = true;
+
+      @Comment("Open it for players who have not registered yet. Default: true")
+      public boolean forNewPlayers = true;
+
+      @Comment("Open it for registered players who have to log in. Default: true")
+      public boolean forReturningPlayers = true;
+
+      @Comment("Show the password rules button to new players. Default: true")
+      public boolean showPasswordRules = true;
+
+      @Comment("Show the privacy tips button. Default: true")
+      public boolean showPrivacyTips = true;
+
+      @Comment("Show how long the player has to authenticate. Default: true")
+      public boolean showTimeLimit = true;
+
+      public boolean shownTo(boolean registered) {
+        return enabled && (registered ? forReturningPlayers : forNewPlayers);
+      }
+
+      /** The help buttons as {label, text} pairs, in display order. */
+      public java.util.List<String[]> pages(
+          boolean registered, PasswordRules rules, Messages.HelpDialog text) {
+        var pages = new java.util.ArrayList<String[]>();
+        if (showPasswordRules && !registered)
+          pages.add(new String[] {text.rulesButton, rules.registrationChecklist(text)});
+        if (showPrivacyTips) pages.add(new String[] {text.privacyButton, text.privacyText});
+        if (!text.customButton.isBlank() && !text.customText.isBlank())
+          pages.add(new String[] {text.customButton, text.customText});
+        return pages;
+      }
+    }
 
     @Comment(
         """

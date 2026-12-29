@@ -161,12 +161,16 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 
 ## 🔐 Player Sign-In & Privacy
 
-Players who still need to log in or register wait in the limbo lobby, where chat prompts show the exact command to use. On **Minecraft 1.21.6 and later**, AuthCore also opens a help screen. It is **on by default** and needs no setup; there is currently no setting to turn it off.
+Players who still need to log in or register wait in the limbo lobby, where chat prompts show the exact command to use. On **Minecraft 1.21.6 and later**, AuthCore also opens a help screen. It is **on by default** for both new and returning players. To turn it off, set `lobby.help-dialog.enabled = false` in `lobby.conf`.
 
 | Button | Shown to | What it shows |
 |:---|:---|:---|
 | **Password rules** | New players | The length and character rules currently set in `password-rules.conf` |
 | **Privacy tips** | Everyone | How to sign in safely on this server |
+
+In `lobby.conf`, use `for-new-players` and `for-returning-players` under `lobby.help-dialog` to choose who sees the screen. Set `show-password-rules`, `show-privacy-tips` or `show-time-limit` to `false` to hide individual items. Hiding the timer leaves the deadline unchanged.
+
+Edit `prompt-user-help-dialog` in `messages-<lang>.conf` to change the wording. Keep `%1$s` in `time-limit` for the duration. To add a page, set both `custom-button` and `custom-text` in that section.
 
 - **Time limit**: the screen shows how long the player has to authenticate. The limit comes from `lobby.timeout` and is longer for players with high ping. Reading the help does not pause it.
 - **No passwords in the dialog**: it has no input fields and runs no commands. Minecraft's own text fields cannot hide a password as it is typed.
@@ -335,6 +339,14 @@ session {
 
 # lobby.conf
 lobby {
+    help-dialog {
+        enabled = true
+        for-new-players = true
+        for-returning-players = true
+        show-password-rules = true
+        show-privacy-tips = true
+        show-time-limit = true
+    }
     movement-correction-radius = 1.5      # Distance before non-jittery snap-back
     movement-correction-interval-ms = 600 # Minimum time between position corrections
 }
@@ -356,7 +368,7 @@ All features in AuthCore are **modular and optional**. Zero setup is required fo
 | **Persistent Sessions** | `session.enable-sessions` | Enhances player UX by remembering verified logins on reconnect from the same IP | `session { enable-sessions = true }` |
 | **ClientGuard Risk Engine** | `session.client-guard` | Detects macro injection, ghost clients, and packet floods using 0-100 risk scores | `session { client-guard { enabled = true } }` |
 | **AuthIntelligence** | `session.auth-intelligence` | Identifies credential stuffing bursts, multi-account bot farms, and IP rotation | `session { auth-intelligence { ... } }` |
-| **Lobby Help Dialog** (1.21.6+) | Always on | Shows password rules, privacy tips and the time limit to players who still need to log in or register | None needed. Its content follows `password-rules.conf` and `lobby { timeout { ... } }` |
+| **Lobby Help Dialog** (1.21.6+) | On by default | Shows password rules, privacy tips and the time limit to players who still need to log in or register | `lobby.conf` under `lobby.help-dialog` and `messages-<lang>.conf` under `prompt-user-help-dialog` |
 | **Network Rate Limits** | `session.rate-limit` | Absorbs connection and login floods per IP address without crashing the main thread | `session { rate-limit { enabled = true } }` |
 | **CIDR IP Rules** | `ip-rules.conf` | Explicitly whitelist or blacklist IPv4/IPv6 addresses and CIDR ranges (e.g. VPN/hosting ranges); any `allow` line switches to whitelist mode | `deny 45.155.0.0/16` · `deny 2001:db8::/32` |
 | **Network-Wide SSO** | `session.sso` + Redis | Single sign-on across multi-server proxy networks; authenticate once, play anywhere | `database { redis { enabled = true } }` + `sso { enabled = true }` |
