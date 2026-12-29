@@ -26,10 +26,12 @@ public final class SessionCache {
 
   /** Whether the player authenticated recently (within the given timeout). */
   public static boolean isAuthenticated(String uuid, long timeoutMs) {
+    if (uuid == null || uuid.isBlank()) return false;
     Long ts = LAST_AUTH.get(uuid);
     if (ts == null) return false;
-    if (System.currentTimeMillis() - ts > timeoutMs) {
-      LAST_AUTH.remove(uuid);
+    long age = System.currentTimeMillis() - ts;
+    if (age < 0 || age >= timeoutMs) {
+      LAST_AUTH.remove(uuid, ts);
       return false;
     }
     return true;
@@ -42,7 +44,7 @@ public final class SessionCache {
 
   /** Removes expired entries (bounded memory - never grows unbounded). */
   public static void prune(long timeoutMs) {
-    long cutoff = System.currentTimeMillis() - timeoutMs;
-    LAST_AUTH.entrySet().removeIf(e -> e.getValue() < cutoff);
+    long now = System.currentTimeMillis();
+    LAST_AUTH.entrySet().removeIf(e -> e.getValue() > now || now - e.getValue() >= timeoutMs);
   }
 }

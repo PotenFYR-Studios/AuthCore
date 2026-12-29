@@ -105,6 +105,12 @@ public final class PremiumIdentity {
     return uuid != null && uuid.version() == 4;
   }
 
+  /** An unavailable verification service does not change an existing account's identity. */
+  public static boolean requiresVerifiedSession(
+      boolean premium, boolean registered, boolean realUuidMode, UUID storedId) {
+    return (premium && !registered) || (realUuidMode && isRealUuid(storedId));
+  }
+
   /**
    * Builds the plan for a verified login (called off the server thread - the account lookup may
    * load from the database).

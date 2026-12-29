@@ -10,8 +10,8 @@ import java.nio.charset.StandardCharsets;
  * {@code AuthCore}). The proxy plugin consumes both and keeps {@link SessionCache} in sync.
  *
  * <p>Only a well-formed message on one of those two channels is accepted: the payload decides
- * whether a player may move through the proxy, so a malformed or foreign message must never
- * touch the cache. {@code AUTH_CHANGED|...|0} clears the session (logout / disconnect).
+ * whether a player may move through the proxy. Only an explicit login grants a session.
+ * Logout and invalid state flags clear the identified local session.
  */
 public final class InteropMessages {
 
@@ -59,7 +59,7 @@ public final class InteropMessages {
 
     if (!line.startsWith("AUTH_CHANGED|")) return false;
     String[] parts = line.split("\\|", -1);
-    if (parts.length != 4) return false;
+    if (parts.length != 4 || parts[1].length() != 36) return false;
 
     java.util.UUID uuid;
     try {
@@ -68,6 +68,13 @@ public final class InteropMessages {
       return false;
     }
 
+    if (!uuid.toString().equalsIgnoreCase(parts[1])) return false;
+    if (!"0".equals(parts[3]) && !"1".equals(parts[3])) {
+      SessionCache.update(uuid.toString(), false);
+      return false;
+    }
+    if ("1".equals(parts[3]) && !in.potenfyr.authcore.util.Sanitizer.isSafeUsername(parts[2]))
+      return false;
     // The cache is keyed by the canonical uuid string the gate queries
     // (Player#getUniqueId().toString()), so store it in exactly that form.
     SessionCache.update(uuid.toString(), "1".equals(parts[3]));

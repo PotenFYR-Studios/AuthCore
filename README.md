@@ -124,15 +124,24 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 | `authcore-1.20.2-1.21-fabric-<v>.jar` | **1.20.2 – 1.21.11** | Fabric | 21 | Intermediary mappings era |
 | `authcore-1.20.6-1.21-forge-<v>.jar` | **1.20.6 – 1.21.11** | Forge | 21 | Mojang names at runtime (Forge has no 1.20.5 build) |
 | `authcore-1.20.2-1.21-neoforge-<v>.jar` | **1.20.2 – 1.21.11** | NeoForge | 21 | Mojang names at runtime |
-| `authcore-26.1-26.3-fabric-<v>.jar` | **26.1 – 26.3+ & Snapshots** | Fabric | 25 | Unobfuscated era (Official Mojang names, forward-compatible) |
-| `authcore-26.1-26.3-forge-<v>.jar` | **26.1 – 26.3+ & Snapshots** | Forge | 25 | Unobfuscated era (Official Mojang names, forward-compatible) |
-| `authcore-26.1-26.3-neoforge-<v>.jar` | **26.1 – 26.3+ & Snapshots** | NeoForge | 25 | Unobfuscated era (Official Mojang names, forward-compatible) |
+| `authcore-26.1-26.3-fabric-<v>.jar` | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
+| `authcore-26.1-26.3-forge-<v>.jar` | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
+| `authcore-26.1-26.3-neoforge-<v>.jar` | **26.1 – 26.3** | NeoForge | 25 | Official Mojang names |
+| Experimental build targets | **26.4.1** | Fabric Loader 0.20.1 with API 0.170.1, Forge 68.0.2, NeoForge 26.4.1.7-beta | 25 | Runtime verification pending |
+
+Use `./gradlew -Pinclude2641 --configure-on-demand :26.4.1-fabric:build` for the experimental target. Substitute `forge` or `neoforge` for the other loaders. After building all three, select `test/docker/run-tests.sh --groups 26.4.1`. Use the dedicated jars for this protocol. Offline premium auto-login is unavailable on 26.4.1. Use vanilla online mode for premium verification. Unverified accounts that require premium identity remain locked.
+
+**Lobby help.** On 1.21.6 and later, AuthCore attempts to open a dismissible play-phase dialog. New players can check the server's current password rules. Everyone can open privacy tips and see the initial time limit when one applies. The limit includes the server's latency adjustment. Reading help does not pause or reset the timer. Done and Escape close the dialog without changing authentication. The usual account prompts remain available on older servers.
+
+**Sign-in privacy.** Help buttons only open additional information on the client. They collect no credentials and run no commands. Vanilla text inputs lack a password mask. Commands can remain in client history or be logged by other software. Never send credentials in ordinary chat. Use a unique password if using commands. Where command retention is unacceptable, use verified online-mode authentication without password commands.
+
+Proxy session records must use AuthCore's eight-hex-digit server ID, a colon and a valid player name. Custom Redis writers must match this format. Proxy transfer enforcement requires `block-unauthenticated=true`. Keep `fail-closed=true` and configure the authentication backend.
 
 > [!NOTE]
 > **Every loader, every version it exists on, from 1.16 up** - with two Forge exceptions that are limits of old Forge itself, not of AuthCore: **Forge 1.16.x** cannot start on Java 17 (AuthCore requires Java 17 or newer), and **Forge 1.17.x** has no jar-in-jar support, so AuthCore's bundled libraries cannot load there. Use the Fabric jar on 1.16 / 1.17. NeoForge begins at 1.20.1.
 
 > [!TIP]
-> **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). Each range jar is thoroughly verified across every endpoint in its version bracket using our parallel Docker test harness.
+> **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). The Docker harness lists target endpoints. Loader availability alone does not verify AuthCore runtime compatibility.
 
 ---
 
@@ -489,7 +498,7 @@ Each automated test validates:
 4. Configuration generation, SQLite database initialization, and network port binding.
 5. The in-mod simulation suite (**21/21 checks**): hashing, live database, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, the map give/take lifecycle, map content/QR/captcha and crash-snapshot serialization.
 
-The matrix covers **31 (version, loader) combinations**: Fabric 1.16.5/1.17.1/1.18.2/1.19.2/1.19.4/1.20.1/1.20.6/1.21.1/1.21.11/26.1.2/26.2/26.3, Forge 1.18.2/1.19.2/1.19.4/1.20.1/1.20.2/1.20.4/1.20.6/1.21.1/1.21.5/1.21.11/26.1.2/26.2/26.3 and NeoForge 1.20.6/1.21.1/1.21.11/26.1.2/26.2/26.3. Two SKIPs are genuine platform limits, not harness gaps: Forge 1.16.5 cannot start on Java 17, and Forge 1.17.1 has no jar-in-jar support for the bundled libraries.
+The historical matrix covers **31 (version, loader) combinations**: Fabric 1.16.5/1.17.1/1.18.2/1.19.2/1.19.4/1.20.1/1.20.6/1.21.1/1.21.11/26.1.2/26.2/26.3, Forge 1.18.2/1.19.2/1.19.4/1.20.1/1.20.2/1.20.4/1.20.6/1.21.1/1.21.5/1.21.11/26.1.2/26.2/26.3 and NeoForge 1.20.6/1.21.1/1.21.11/26.1.2/26.2/26.3. Two SKIPs are genuine platform limits, not harness gaps: Forge 1.16.5 cannot start on Java 17, and Forge 1.17.1 has no jar-in-jar support for the bundled libraries.
 
 ---
 

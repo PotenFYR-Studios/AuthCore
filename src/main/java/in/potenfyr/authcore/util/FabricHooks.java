@@ -77,6 +77,9 @@ public final class FabricHooks {
     Account.load(d);
     Discord.load(d);
     Admin.load(d);
+    /*? if >= 26.4 {*/
+    /*in.potenfyr.authcore.command.CommandTree.applyLimboFilter(d);
+    *//*?}*/
   }
 
   /**

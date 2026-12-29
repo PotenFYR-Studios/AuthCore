@@ -43,7 +43,7 @@ public final class LobbyPacketPolicy {
 
   /** Whether the given action must be cancelled for a lobby (unauthenticated) player. */
   public static boolean blocked(Action action, Config.Lobby lobby) {
-    if (action == null || lobby == null) return false;
+    if (action == null || lobby == null) return true;
     return switch (action) {
       case ITEM_USE -> !lobby.allowItemUse;
       case ITEM_MUTATION -> !lobby.allowItemMoving;

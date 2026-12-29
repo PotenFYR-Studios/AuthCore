@@ -227,7 +227,7 @@ public class Account {
 
       user.email = address.trim().toLowerCase(java.util.Locale.ROOT);
       user.update("Email set");
-      in.potenfyr.authcore.security.SecurityLog.log("EMAIL_SET", username + " set email " + user.email);
+      in.potenfyr.authcore.security.SecurityLog.log("EMAIL_SET", username);
 
       return AuthCoreServer.LOGGER.toUser(
           1, player.connection, AuthCoreServer.messages.promptUserEmailSet, user.email);

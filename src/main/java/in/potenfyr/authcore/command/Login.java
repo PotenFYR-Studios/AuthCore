@@ -253,7 +253,7 @@ public class Login {
                 "AuthCore - Login verification code",
                 "Hello " + username + ",\n\nYour login verification code is: " + code
                     + "\nIt expires in 10 minutes. If this wasn't you, contact the server staff immediately.");
-            SecurityLog.log("EMAIL_OTP_SENT", username + " | " + user.email);
+            SecurityLog.log("EMAIL_OTP_SENT", username);
           }
           return AuthCoreServer.LOGGER.toUser(
               1, player.connection, AuthCoreServer.messages.promptUserMissing2faCode);

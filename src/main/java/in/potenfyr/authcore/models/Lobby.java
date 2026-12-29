@@ -216,6 +216,54 @@ public class Lobby {
     return new Object[] {cmd.toString(), hint == null ? "" : hint};
   }
 
+  /*? if >= 1.21.6 {*/
+  // Keep dialog types out of Lobby's signatures so older servers can load the range jar.
+  private static final class AuthNotice {
+    private static net.minecraft.server.dialog.CommonDialogData page(String title, String body) {
+      return new net.minecraft.server.dialog.CommonDialogData(
+          net.minecraft.network.chat.Component.literal(title), java.util.Optional.empty(), true, false,
+          net.minecraft.server.dialog.DialogAction.CLOSE,
+          java.util.List.of(new net.minecraft.server.dialog.body.PlainMessage(
+              net.minecraft.network.chat.Component.literal(body), 300)),
+          java.util.List.of());
+    }
+
+    private static net.minecraft.server.dialog.ActionButton done() {
+      return new net.minecraft.server.dialog.ActionButton(
+          new net.minecraft.server.dialog.CommonButtonData(
+              net.minecraft.network.chat.Component.translatable("gui.done"), 150),
+          java.util.Optional.empty());
+    }
+
+    private static net.minecraft.server.dialog.ActionButton help(String label, String body) {
+      var notice = new net.minecraft.server.dialog.NoticeDialog(page(label, body), done());
+      var open = new net.minecraft.network.chat.ClickEvent.ShowDialog(
+          net.minecraft.core.Holder.direct(notice));
+      return new net.minecraft.server.dialog.ActionButton(
+          new net.minecraft.server.dialog.CommonButtonData(
+              net.minecraft.network.chat.Component.literal(label), 130),
+          java.util.Optional.of(new net.minecraft.server.dialog.action.StaticAction(open)));
+    }
+
+    static void show(ServerPlayer player, boolean registered, int timeoutMs) {
+      var buttons = new java.util.ArrayList<net.minecraft.server.dialog.ActionButton>();
+      if (!registered)
+        buttons.add(help("Password rules", AuthCoreServer.config.passwordRules.registrationChecklist()));
+      buttons.add(help("Privacy tips",
+          "Check the server address before signing in. Use a unique password for this server. "
+              + "Never share your password, verification codes or recovery codes with staff. "
+              + "Commands may be saved in client history or server logs."));
+      String body = "Close this screen and follow the account prompt in chat. "
+          + "Never send a password as a chat message. Commands may be saved.";
+      if (timeoutMs > 0) body += "\n\nTime limit from entry: " + TimeManager.toDuration(timeoutMs);
+      var data = page(registered ? "AuthCore • Sign in" : "AuthCore • Create an account", body);
+      player.openDialog(net.minecraft.core.Holder.direct(
+          new net.minecraft.server.dialog.MultiActionDialog(
+              data, buttons, java.util.Optional.of(done()), buttons.size())));
+    }
+  }
+  /*?}*/
+
   /** The configurable limbo hint (messages.conf: promptUserLobbyLoginButton / RegisterButton). */
   private static in.potenfyr.authcore.models.Messages.ColTemplate buildAuthButton(User user) {
     return user.isRegistered.get()
@@ -617,6 +665,17 @@ public class Lobby {
     AuthCoreServer.LOGGER.toUser(
         true, user.connection, AuthCoreServer.messages.promptUserWelcomeLobbyUser);
 
+    var timeout = AuthCoreServer.config.lobby.timeout;
+    int timeoutMs = timeout.enabled
+        ? timeout.forLatency(in.potenfyr.authcore.compat.Compat.getLatency(player)) : 0;
+    /*? if >= 1.21.6 {*/
+    try {
+      AuthNotice.show(player, user.isRegistered.get(), timeoutMs);
+    } catch (RuntimeException | LinkageError unsupported) {
+      // The same jar also runs on pre-dialog servers. Keep the normal prompt below.
+    }
+    /*?}*/
+
     // Immediate clickable auth "button" in chat (context-aware): the command shape matches
     // the server's configured authentication requirements (2FA/captcha/password rules), so
     // the player always sees the exact command they need. Click it and it fills the input.
@@ -627,7 +686,7 @@ public class Lobby {
       // the clickable button line is best-effort
     }
 
-    if (AuthCoreServer.config.lobby.timeout.enabled) this.handleTimeout();
+    if (timeout.enabled) this.handleTimeout(timeoutMs);
 
     // Client companion: open its in-game login/register GUI. The protocol marker existed but was
     // never sent, so the companion GUI never opened on its own.
@@ -1323,18 +1382,7 @@ public class Lobby {
    * prevent players with slow connections from being kicked prematurely. It also schedules periodic
    * messages reminding the player to /login or /register.
    */
-  private void handleTimeout() {
-
-    int loginTimeoutMs = AuthCoreServer.config.lobby.timeout.timeInMs;
-
-    if (in.potenfyr.authcore.compat.Compat.getLatency(user.player.get()) >= 600)
-      loginTimeoutMs = AuthCoreServer.config.lobby.timeout.timeoutAbove600LatencyMs;
-    else if (in.potenfyr.authcore.compat.Compat.getLatency(user.player.get()) >= 400)
-      loginTimeoutMs = AuthCoreServer.config.lobby.timeout.timeoutAbove400LatencyMs;
-    else if (in.potenfyr.authcore.compat.Compat.getLatency(user.player.get()) >= 200)
-      loginTimeoutMs = AuthCoreServer.config.lobby.timeout.timeoutAbove200LatencyMs;
-
-    int _loginTimeoutMs = loginTimeoutMs;
+  private void handleTimeout(int loginTimeoutMs) {
 
     if (loginTimeoutMs > 0)
       this.lobbyTimeoutTask =
@@ -1346,7 +1394,7 @@ public class Lobby {
                           false,
                           this.user.connection,
                           AuthCoreServer.messages.promptUserAuthenticationExpiredTimeout,
-                          TimeManager.toDuration(_loginTimeoutMs));
+                          TimeManager.toDuration(loginTimeoutMs));
                   },
                   loginTimeoutMs);
 
@@ -1363,7 +1411,7 @@ public class Lobby {
                             true,
                             this.user.connection,
                             AuthCoreServer.messages.promptUserRegisterCommandReminderInterval,
-                            _loginTimeoutMs > 0 && (endIntervalMs - System.currentTimeMillis() > 1)
+                            loginTimeoutMs > 0 && (endIntervalMs - System.currentTimeMillis() > 1)
                                 ? TimeManager.toDuration(endIntervalMs - System.currentTimeMillis())
                                 : "Infinite");
                     },
@@ -1378,7 +1426,7 @@ public class Lobby {
                             true,
                             this.user.connection,
                             AuthCoreServer.messages.promptUserLoginCommandReminderInterval,
-                            _loginTimeoutMs > 0 && (endIntervalMs - System.currentTimeMillis() > 1)
+                            loginTimeoutMs > 0 && (endIntervalMs - System.currentTimeMillis() > 1)
                                 ? TimeManager.toDuration(endIntervalMs - System.currentTimeMillis())
                                 : "Infinite");
                     },

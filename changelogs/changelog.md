@@ -23,6 +23,35 @@ All notable changes to AuthCore, from the first alpha to the current release.
 > snapshot, credential commands, offline-server premium verification, the database write path and
 > the red CI host-tests. The first-pass notes follow the second-pass sections below.
 
+### Changed - lobby help, stricter session checks and the 26.4 boundary (2026-12-29)
+
+Added:
+
+- **Lobby help dialog on Minecraft 1.21.6 and later.** New players can read the server's current
+  password rules, and everyone can read privacy tips and the login time limit. The dialog collects
+  no input, runs no command and does not pause the timer. The chat prompts are unchanged.
+- **Experimental 26.4.1 build targets** for Fabric, Forge and NeoForge (`-Pinclude2641`). They are
+  not part of the release, have not been booted on a server, and have no offline premium auto-login.
+
+Security:
+
+- **Premium accounts stay locked when verification is unavailable.** If the server could not start
+  the premium handshake, an unverified session could previously join under a premium identity. It is
+  now rejected. Accounts with an AuthCore password can still log in with it unless they use a real
+  premium UUID in `premium-real-uuid` mode.
+- **The proxy only accepts well-formed session records**: AuthCore's eight-hex-digit server ID, a
+  colon and a valid player name. Custom Redis writers must match this format.
+- Malformed proxy login messages no longer grant a session, and cached sessions expire exactly at
+  the timeout.
+- Email addresses are no longer written to the security log or to mail failure messages.
+- Lobby packets are blocked when the action or the lobby configuration is missing.
+
+Compatibility:
+
+- **The `26.1-26.3` jars no longer load on Minecraft 26.4 and later.** 26.4 replaced the login
+  protocol, so the open-ended range was unsafe.
+- The comments for the login timeouts in the config now match the actual defaults.
+
 ### Fixed - security and logic audit (2026-11-13)
 
 Security:
@@ -71,7 +100,7 @@ Logic:
   every version it publishes from 1.18 on, like Fabric and NeoForge already had:
   - `authcore-1.20.2-1.20.4-forge` - Forge 1.20.2 - 1.20.4 (Java 17)
   - `authcore-1.20.6-1.21-forge` - Forge 1.20.6 - 1.21.11 (Java 21; Forge has no 1.20.5 build)
-  - `authcore-26.1-26.3-forge` - Forge 26.1 and newer (Java 25)
+  - `authcore-26.1-26.3-forge` - Forge 26.1 - 26.3 (Java 25)
 - Forge needs three jars where Fabric needs one because its runtime names changed twice in that
   span (SRG names until 1.20.4, Mojang names from 1.20.6), and the 1.20.6+ jar registers its
   event listeners reflectively because Forge replaced its event bus at 1.21.6.

@@ -199,8 +199,7 @@ public class AuthCoreServer {
 
   /**
    * The login encryption handshake could not be STARTED on this runtime (a server-side shape
-   * problem, not a client's answer). Nobody can be verified then, so the "unverified session for a
-   * premium account" rejection is switched off instead of locking every premium player out.
+   * problem, not a client's answer). This flag suppresses duplicate warnings only.
    */
   public static volatile boolean premiumHandshakeUnavailable = false;
 

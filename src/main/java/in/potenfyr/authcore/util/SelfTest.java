@@ -1222,7 +1222,9 @@ public final class SelfTest {
     try {
       // Default configuration: every guarded action is blocked.
       boolean defaultsBlocked =
-          LobbyPacketPolicy.blocked(LobbyPacketPolicy.Action.ITEM_USE, lobby)
+          LobbyPacketPolicy.blocked(null, lobby)
+              && LobbyPacketPolicy.blocked(LobbyPacketPolicy.Action.ITEM_USE, null)
+              && LobbyPacketPolicy.blocked(LobbyPacketPolicy.Action.ITEM_USE, lobby)
               && LobbyPacketPolicy.blocked(LobbyPacketPolicy.Action.ITEM_MUTATION, lobby)
               && LobbyPacketPolicy.blocked(LobbyPacketPolicy.Action.PICK_ITEM, lobby)
               && LobbyPacketPolicy.blocked(LobbyPacketPolicy.Action.SIGN_EDIT, lobby)

@@ -39,8 +39,13 @@ val loader: String = project.name.substringAfterLast("-")
 // NOTE: stonecutter.current.parsed is a ParsedVersion (comparable against strings);
 // it must NOT be annotated as String.
 val parsedVersion = stonecutter.current.parsed
+val gameVersion = stonecutter.current.version
+if (gameVersion == "26.4.1") {
+    // Loom 1.17 cannot parse Mojang's LWJGL suffix. Keep vanilla libraries for this server build.
+    net.fabricmc.loom.LoomGradleExtension.get(project).libraryProcessors.set(emptyList())
+}
 val modernEra: Boolean = parsedVersion >= "26"
-val knownModernLine: Boolean = parsedVersion < "27"
+val knownModernLine: Boolean = parsedVersion < "26.4"
 // 1.19 - 1.20.1 has its own group (build target 1.20.1): 1.20.2 reworked the login /
 // configuration phase and renamed or re-typed most of the methods AuthCore hooks, so a jar built
 // for 1.21.11 silently lost a dozen injections there, and legacy Forge (SRG runtime names, the
@@ -60,7 +65,8 @@ val rangeLabel: String =
         forgeMojangEra -> "1.20.6-1.21"
         parsedVersion < "26" -> "1.20.2-1.21"
         knownModernLine -> "26.1-26.3"
-        else -> "$parsedVersion+"
+        gameVersion == "26.4.1" -> gameVersion
+        else -> "$gameVersion+"
     }
 
 // Minecraft version range declared in fabric.mod.json / mods.toml, so Modrinth
@@ -74,19 +80,14 @@ val rangeLabel: String =
 //     npm-semver and the Fabric loader's own VersionPredicateParser.
 //   - Forge/NeoForge (mods.toml versionRange): maven bracket syntax "[min,max]".
 //
-// FORWARD-COMPATIBILITY: the 26.x group is UNBOUNDED on the upper end
-// (">=26.1" / "[26.1,)"). The unobfuscated era ships stable Mojang names, so a
-// newer 26.x release or snapshot boots this jar with the standard untested-version
-// warning banner instead of the loader rejecting it outright. The intermediary-era
-// groups keep exact upper bounds - their remapped call sites can silently break on
-// unmapped versions, so an open range would be unsafe there.
+// 26.4 replaced the login protocol and dispatcher API despite stable Mojang names.
 val minecraftRangeMin: String =
     when {
         parsedVersion < "1.19" -> "1.16"
         midEra -> "1.19"
         parsedVersion < "26" -> "1.20.2"
         knownModernLine -> "26.1"
-        else -> parsedVersion.toString() // future line: the built version is the minimum
+        else -> gameVersion // future line: the built version is the minimum
     }
 val minecraftRangeMax: String? =
     when {
@@ -94,10 +95,12 @@ val minecraftRangeMax: String? =
         midEra -> "1.20.1"
         forgeSrgTail -> "1.20.4"
         parsedVersion < "26" -> "1.21.11"
-        else -> null // unobfuscated era: every future version of the line is allowed
+        gameVersion == "26.4.1" -> gameVersion
+        else -> null
     }
 val minecraftRange: String =
-    if (minecraftRangeMax == null) ">=$minecraftRangeMin"
+    if (modernEra && knownModernLine) ">=$minecraftRangeMin <26.4"
+    else if (minecraftRangeMax == null) ">=$minecraftRangeMin"
     else ">=$minecraftRangeMin <=$minecraftRangeMax"
 // Legacy Forge is narrower than the Fabric jar of the same group - the G1 jar can only load on
 // Forge 1.18.x. Both older lines are platform limits, checked on real servers:
@@ -114,7 +117,8 @@ val forgeMinecraftMin: String =
         else -> minecraftRangeMin
     }
 val minecraftRangeForge: String =
-    if (minecraftRangeMax == null) "[$forgeMinecraftMin,)"
+    if (modernEra && knownModernLine) "[$forgeMinecraftMin,26.4)"
+    else if (minecraftRangeMax == null) "[$forgeMinecraftMin,)"
     else "[$forgeMinecraftMin,$minecraftRangeMax]"
 
 // Dependency pins of the current variant (versions/dependencies/<mc>.properties)
@@ -152,7 +156,7 @@ val neoforgeRange: String =
     when {
         parsedVersion < "26" -> "[20.2.59-beta,)"
         knownModernLine -> "[26.1.0,)"
-        else -> "[$parsedVersion,)" // future line: minimum is the built version
+        else -> "[$gameVersion,)" // future line: minimum is the built version
     }
 val fabricLoaderRange: String =
     when {
@@ -396,7 +400,7 @@ tasks.withType<JavaCompile> {
 // ----------------------------------------------------------------------------
 // Standalone security-test support
 // ----------------------------------------------------------------------------
-// Exports EVERY compile+runtime dependency jar of this variant into
+// Exports the host-test classpath (compile + runtime, with the 1.18.2 SPI adjustment) into
 // test/security-libs/ so test/run-security-tests.sh can compile and
 // run against the exact classpath the mod was built with - WITHOUT depending on the
 // developer's global Gradle cache (a CI matrix leg only resolves this one variant, so
@@ -404,9 +408,17 @@ tasks.withType<JavaCompile> {
 val exportSecurityTestLibs = tasks.register<Copy>("exportSecurityTestLibs") {
     group = "verification"
     description = "Exports the variant dependency jars consumed by test/run-security-tests.sh."
-    into(rootProject.layout.projectDirectory.dir("test/security-libs"))
-    from(configurations.getByName("compileClasspath"))
-    from(configurations.getByName("runtimeClasspath"))
+    val libs = rootProject.layout.projectDirectory.dir("test/security-libs")
+    val jars = configurations.getByName("compileClasspath") + configurations.getByName("runtimeClasspath")
+    if (project.name.startsWith("1.18.2-")) {
+        // Minecraft's log4j-slf4j18-impl implements the beta SPI, incompatible with SLF4J 2.
+        into(libs.dir(project.name))
+        from(jars.filter { !it.name.startsWith("slf4j-api-") })
+        from(configurations.detachedConfiguration(dependencies.create("org.slf4j:slf4j-api:1.8.0-beta4")))
+    } else {
+        into(libs)
+        from(jars)
+    }
 }
 
 // ----------------------------------------------------------------------------

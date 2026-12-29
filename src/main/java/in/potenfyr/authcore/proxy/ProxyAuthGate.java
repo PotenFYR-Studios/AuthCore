@@ -76,7 +76,7 @@ public final class ProxyAuthGate {
         }
         return !config.failClosed;
       }
-      return session != null && !session.isBlank();
+      return validSessionRecord(session);
     } catch (RuntimeException err) {
       if (warn != null)
         warn.accept(
@@ -85,5 +85,12 @@ public final class ProxyAuthGate {
                 : "AuthCore proxy auth: Redis check failed - allowing connection (fail-open).");
       return !config.failClosed;
     }
+  }
+
+  // RedisManager writes the first eight hex digits of the server UUID and the player name.
+  static boolean validSessionRecord(String session) {
+    return session != null && session.length() <= 25 && session.indexOf(':') == 8
+        && session.substring(0, 8).matches("[0-9a-fA-F]{8}")
+        && in.potenfyr.authcore.util.Sanitizer.isSafeUsername(session.substring(9));
   }
 }

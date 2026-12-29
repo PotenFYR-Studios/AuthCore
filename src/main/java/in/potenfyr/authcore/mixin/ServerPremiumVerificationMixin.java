@@ -172,7 +172,7 @@ abstract class ServerPremiumVerificationMixin {
     AuthCoreServer.LOGGER.warn(
         false,
         "Online-mode verification could not be started on this server version - premium "
-            + "auto-login is unavailable and premium players are handled as offline players.");
+            + "auto-login is unavailable. Accounts requiring verification remain locked.");
   }
 
   /**

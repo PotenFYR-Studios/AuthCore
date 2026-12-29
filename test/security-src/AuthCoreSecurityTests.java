@@ -26,6 +26,7 @@ public class AuthCoreSecurityTests {
   public static void main(String[] args) {
     testPasswordHashing();
     testPasswordGeneration();
+    testLobbyHelp();
     testEmailRecovery();
     testRateLimiter();
     testProxyParsing();
@@ -164,6 +165,32 @@ public class AuthCoreSecurityTests {
     return false;
   }
 
+  private static void testLobbyHelp() {
+    var rules = new Config.PasswordRules();
+    rules.length.min = 12;
+    rules.length.max = 48;
+    rules.digits.enabled = false;
+    String guide = rules.registrationChecklist();
+    check("registration guide reflects custom bounds", guide.contains("12–48"));
+    check("disabled digit requirement omitted", !guide.contains("Digits"));
+    check("guide includes enabled letter rules", guide.contains("A-Z") && guide.contains("a-z"));
+    rules.upperCase.enabled = rules.lowerCase.enabled = rules.length.enabled = false;
+    check("nonblank guidance remains without complexity rules",
+        rules.registrationChecklist().contains("nonblank") && !rules.registrationChecklist().contains("\n"));
+
+    var timeout = new Config.Lobby.Timeout();
+    timeout.timeInMs = 1000;
+    timeout.timeoutAbove200LatencyMs = 2000;
+    timeout.timeoutAbove400LatencyMs = 3000;
+    timeout.timeoutAbove600LatencyMs = 4000;
+    check("base timeout", timeout.forLatency(199) == 1000);
+    check("200 ms tier", timeout.forLatency(200) == 2000 && timeout.forLatency(399) == 2000);
+    check("400 ms tier", timeout.forLatency(400) == 3000 && timeout.forLatency(599) == 3000);
+    check("600 ms tier", timeout.forLatency(600) == 4000);
+    timeout.enabled = false;
+    check("disabled timeout has no displayed limit", timeout.forLatency(700) == 0);
+  }
+
   private static void testPremiumIdentity() {
     System.out.println("== Premium identity (premium-skins / premium-real-uuid) ==");
     java.util.UUID offline =
@@ -173,6 +200,14 @@ public class AuthCoreSecurityTests {
     java.util.UUID other = java.util.UUID.fromString("853c80ef-3c37-49fd-aa49-938b674adae6");
 
     check("a Mojang uuid is recognised as real", PremiumIdentity.isRealUuid(real));
+    check("passwordless premium account requires verification even during an outage",
+        PremiumIdentity.requiresVerifiedSession(true, false, false, offline));
+    check("stored real identity requires verification in real UUID mode",
+        PremiumIdentity.requiresVerifiedSession(false, true, true, real));
+    check("new offline account may register",
+        !PremiumIdentity.requiresVerifiedSession(false, false, true, null));
+    check("password-backed offline identity retains password login",
+        !PremiumIdentity.requiresVerifiedSession(true, true, false, offline));
     check("an offline uuid is not real", !PremiumIdentity.isRealUuid(offline));
     check(
         "an offline uuid of a case-changed name is not real",

@@ -627,15 +627,13 @@ public class ServerEvents {
     // The player is disconnected with a clear message instead (also while Mojang's session servers
     // are unreachable - exactly what an online-mode server does). Not armed through user.kick():
     // the kick cooldown would then lock the real owner out for the next minutes.
-    // Skipped when the handshake cannot be started on this runtime (nobody could ever verify).
+    // A missing handshake cannot establish ownership, even during a server-wide outage.
     if (!onlineServer
         && !verifiedPremium
         && AuthCoreServer.isPremiumVerificationEnabled()
-        && !AuthCoreServer.premiumHandshakeUnavailable
-        && ((user.isPremium && !user.isRegistered.get())
-            || (AuthCoreServer.isPremiumRealUuidEnabled()
-                && !brandNew
-                && in.potenfyr.authcore.security.PremiumIdentity.isRealUuid(user.uuid)))) {
+        && in.potenfyr.authcore.security.PremiumIdentity.requiresVerifiedSession(
+            user.isPremium, user.isRegistered.get(), AuthCoreServer.isPremiumRealUuidEnabled(),
+            brandNew ? null : user.uuid)) {
       SecurityLog.log(
           "PREMIUM_SESSION_UNVERIFIED",
           username + " | " + player.getIpAddress() + " - unverified session for a premium account, rejected");
@@ -752,7 +750,7 @@ public class ServerEvents {
                 + "  Country: " + (country != null ? country : "unknown") + "\n\n"
                 + "If this was you, no action is needed. If not, contact the server staff "
                 + "immediately - your account may have been compromised.");
-        SecurityLog.log("EMAIL_ALERT", "login alert sent to " + user.email + " for " + username);
+        SecurityLog.log("EMAIL_ALERT", "login alert sent for " + username);
       }
 
       // Remember the login origin for the next intelligence pass

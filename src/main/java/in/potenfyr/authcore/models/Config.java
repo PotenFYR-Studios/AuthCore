@@ -1464,6 +1464,20 @@ public class Config {
   @ConfigSerializable
   public static class PasswordRules {
 
+    public String registrationChecklist() {
+      StringBuilder text = new StringBuilder("Choose a unique, nonblank password.");
+      appendRule(text, "Length", length);
+      appendRule(text, "Uppercase (A-Z)", upperCase);
+      appendRule(text, "Lowercase (a-z)", lowerCase);
+      appendRule(text, "Digits", digits);
+      return text.toString();
+    }
+
+    private static void appendRule(StringBuilder text, String label, PasswordRule rule) {
+      if (rule.enabled)
+        text.append("\n").append(label).append("  ").append(rule.min).append("–").append(rule.max);
+    }
+
     @Comment(
         """
                 Uppercase letter (A-Z) requirements.
@@ -2259,6 +2273,14 @@ public class Config {
     @ConfigSerializable
     public static class Timeout {
 
+      public int forLatency(int pingMs) {
+        if (!enabled) return 0;
+        if (pingMs >= 600) return timeoutAbove600LatencyMs;
+        if (pingMs >= 400) return timeoutAbove400LatencyMs;
+        if (pingMs >= 200) return timeoutAbove200LatencyMs;
+        return timeInMs;
+      }
+
       @Comment(
           """
                     Enable dynamic login timeout based on player ping.
@@ -2268,26 +2290,26 @@ public class Config {
 
       @Comment(
           """
-                    Base login timeout for players with ping ≤ 200 ms.
-                    • Default: 60000 ms (1 minute)""")
+                    Base login timeout for players with ping below 200 ms.
+                    • Default: 120000 ms (2 minutes)""")
       public int timeInMs = 2 * 60 * 1000;
 
       @Comment(
           """
-                    Login timeout for players with ping > 200 ms.
-                    • Default: 120000 ms (2 minutes)""")
+                    Login timeout for players with ping from 200 to 399 ms.
+                    • Default: 180000 ms (3 minutes)""")
       public int timeoutAbove200LatencyMs = 3 * 60 * 1000;
 
       @Comment(
           """
-                    Login timeout for players with ping > 400 ms.
+                    Login timeout for players with ping from 400 to 599 ms.
                     • Default: 240000 ms (4 minutes)""")
       public int timeoutAbove400LatencyMs = 4 * 60 * 1000;
 
       @Comment(
           """
-                    Login timeout for players with ping > 600 ms.
-                    • Default: 480000 ms (8 minutes)""")
+                    Login timeout for players with ping of at least 600 ms.
+                    • Default: 300000 ms (5 minutes)""")
       public int timeoutAbove600LatencyMs = 5 * 60 * 1000;
     }
   }

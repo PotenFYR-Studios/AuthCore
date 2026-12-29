@@ -151,7 +151,7 @@ public final class EmailSender {
         if (socket != null && !socket.isClosed()) socket.close();
       }
     } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Failed to send email to {}:", to, err);
+      AuthCoreServer.LOGGER.debug(null, "Failed to send email:", err);
       return false;
     }
   }

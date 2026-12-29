@@ -731,8 +731,10 @@ public final class Compat {
       server.execute(
           () -> {
             try {
+              /*? if < 26.4 {*/
               in.potenfyr.authcore.command.CommandTree.applyLimboFilter(
                   server.getCommands().getDispatcher());
+              /*?}*/
               resendPermissionLevel(server, player);
             } catch (RuntimeException | LinkageError ignored) {
               // best-effort: typed commands still execute, only client-side hints are stale
@@ -1740,6 +1742,16 @@ public final class Compat {
    * @return {@code true} when the handshake was started, {@code false} on failure (caller must
    *     let the vanilla offline flow continue)
    */
+  /*? if >= 26.4 {*/
+  /*public static boolean loginStartHandshake(Object handler) {
+    // 26.4 uses a different exchange. Only vanilla online mode can verify premium sessions here.
+    return false;
+  }
+
+  public static String loginFinishHandshake(Object handler, Object keyPacket) {
+    return null;
+  }
+  *//*?} else {*/
   public static boolean loginStartHandshake(Object handler) {
     if (handler == null) return false;
     try {
@@ -1836,6 +1848,7 @@ public final class Compat {
       return null;
     }
   }
+  /*?}*/
 
   /**
    * Verifies a session with the server's OWN Minecraft session service
