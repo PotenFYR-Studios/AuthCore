@@ -14,13 +14,16 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ### December 30 build update
 
+- Fixed map creation on 1.21.2 through 1.21.4 and added compatibility for older NeoForge descriptors and custom payloads.
+- Use Fabric through 1.18.1 and on 1.19. The first two Forge jars require 1.18.2 with Forge 40.2.3+ and 1.19.1 with Forge 42.0.2+ respectively.
+
 **Before upgrading mixed servers**, review the [login settings](https://github.com/PotenFYR-Studios/AuthCore/blob/master/README.md#login-modes-and-account-migration). Direct servers with `online-mode=true` default to strict verification. Mixed access requires explicit opt-in and a compatible login hook. Direct offline servers can use password login alongside verified Java sessions.
 
 - Added registration invitations, account import tools and permission previews.
 - Fixed credential rollback, stale login results, session revocation and SQLite backup consistency.
 - Updated pre-login command checks, Floodgate support, Vanish and Carpet integration.
 - This release contains 14 jars. For **Minecraft 26.4 and 26.4.1**, choose the experimental `authcore-26.4.1` jar for Fabric, Forge or NeoForge and use Java 25. The 26.1 through 26.3 jars use an older login protocol.
-- The Docker harness groups servers by six build targets. Use `bash test/docker/run-tests.sh --list --all` to preview the endpoints without starting Docker.
+- The Docker harness now covers 95 combinations across 42 Minecraft releases in six build groups. Use `bash test/docker/run-tests.sh --list --all` to preview the matrix without starting Docker.
 
 > Follow-up to the issue #11 reopen ("I used the new version and it happened again - there
 > wasn't any death message"). Root-cause analysis of what the 1.0.2 safe-landing fix still

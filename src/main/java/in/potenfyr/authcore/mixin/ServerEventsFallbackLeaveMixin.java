@@ -14,9 +14,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * loader-native event-bus hook registered (see ServerEvents.fabricLeaveActive /
  * ServerEvents.nativeLeaveActive), so there is no double firing on any loader.
  */
-/*? if >= 1.21 {*/
-import net.minecraft.network.DisconnectionDetails;
-/*?}*/
 /*? if fabric {*/
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
@@ -42,10 +39,19 @@ abstract class ServerEventsFallbackLeaveMixin {
       method = "onDisconnect(Lnet/minecraft/network/DisconnectionDetails;)V",
       at = @At("HEAD"),
       require = 0)
-  private void authCore$onLeaveFallback(
-      DisconnectionDetails details, CallbackInfo ci) {
+  private void authCore$onLeaveFallback(CallbackInfo ci) {
     handleLeave();
   }
+
+  /*? if < 26 {*/
+  // The same range jar also runs on versions that disconnect with a Component.
+  @Inject(method = {"onDisconnect(Lnet/minecraft/network/chat/Component;)V",
+                    "method_10839(Lnet/minecraft/class_2561;)V"},
+      remap = false, at = @At("HEAD"), require = 0)
+  private void authCore$onLeaveComponent(CallbackInfo ci) {
+    handleLeave();
+  }
+  /*?}*/
 /*?}*/
 
   private void handleLeave() {

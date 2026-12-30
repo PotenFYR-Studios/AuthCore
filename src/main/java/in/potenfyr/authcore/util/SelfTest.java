@@ -1220,6 +1220,11 @@ public final class SelfTest {
   private static Check checkLobbyPacketPolicySimulation() {
     Config.Lobby lobby = new Config.Lobby();
     try {
+      /*? if >= 1.20.5 {*/
+      var brand = new net.minecraft.network.protocol.common.custom.BrandPayload("vanilla");
+      if (!"minecraft:brand".equals(in.potenfyr.authcore.compat.Compat.payloadChannel(brand)))
+        return new Check("lobby-packet-policy-simulation", false, "unrecognized brand channel");
+      /*?}*/
       // Default configuration: every guarded action is blocked.
       boolean defaultsBlocked =
           LobbyPacketPolicy.blocked(null, lobby)

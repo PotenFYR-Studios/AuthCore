@@ -99,12 +99,12 @@ intended:
 - the game port actually listens
 
 Every boot also fails on mixin application errors/warnings, so the per-version,
-per-loader mixin targets are exercised on every endpoint.
+per-loader mixin targets are exercised on every selected version.
 
 ```bash
 test/build.sh                        # jars first (or --jar <path>)
 test/docker/run-tests.sh             # smoke: every group's BUILD target (14 runs)
-test/docker/run-tests.sh --all       # full verify matrix (all range endpoints)
+test/docker/run-tests.sh --all       # all 95 combinations
 test/docker/run-tests.sh --list --all  # preview without Docker or built jars
 test/docker/run-tests.sh --list --versions 1.20.3,1.21.8,26.4
 test/docker/run-tests.sh --groups 1.20.2-1.21 --loaders fabric
@@ -121,21 +121,17 @@ server logs (`logs/<mc>-<loader>/`), with `latest.md`/`latest.json` copies at
 
 ## Matrix
 
-Each row in `test/docker/versions.json` represents a build target. `--all` schedules the endpoints below. Use `--versions` for additional candidates. A loader pin identifies an available installer and does not establish runtime compatibility.
+The six build targets produce 14 jars. `--all` schedules **95 combinations across 42 Minecraft releases**. Fabric covers all 42, Forge covers 29 and NeoForge covers 24. CI runs the full matrix before publication. Use `--versions` to select a subset. See [versions.json](docker/versions.json) for exact loader pins.
 
-| Range         | Build target | Loaders                 | Verify endpoints                | Java |
-|:--------------|:-------------|:------------------------|:--------------------------------|:-----|
-| 1.16-1.18     | 1.18.2       | Fabric, Forge           | 1.16.5, 1.17.1, 1.18.2          | 17   |
-| 1.19-1.20     | 1.20.1       | Fabric, Forge           | 1.19.2, 1.19.4, 1.20.1          | 17   |
-| 1.20.2-1.20.4 | 1.20.4       | Forge                   | 1.20.2, 1.20.4                  | 17   |
-| 1.20.2-1.21   | 1.21.11      | Fabric, Forge, NeoForge | 1.20.6, 1.21.1, 1.21.5, 1.21.11 | 21   |
-| 26.1-26.3     | 26.3         | Fabric, Forge, NeoForge | 26.1, 26.1.1, 26.1.2, 26.2, 26.3 | 25   |
-| 26.4.1        | 26.4.1       | Fabric, Forge, NeoForge | 26.4, 26.4.1                    | 25   |
+| Group | Target | Fabric | Forge | NeoForge | Java | Cases |
+|:------|:-------|:-------|:------|:---------|-----:|------:|
+| 1.16-1.18 | 1.18.2 | 1.16 through 1.18.2 | 1.18.2 | - | 17 | 12 |
+| 1.19-1.20 | 1.20.1 | 1.19 through 1.20.1 | 1.19.1 through 1.20.1 | - | 17 | 13 |
+| 1.20.2-1.20.4 | 1.20.4 | - | 1.20.2 through 1.20.4 | - | 17 | 3 |
+| 1.20.2-1.21 | 1.21.11 | 1.20.2 through 1.21.11 | 1.20.6 through 1.21.11 except 1.21.2 | 1.20.2 through 1.21.11 | 21 | 46 |
+| 26.1-26.3 | 26.3 | 26.1 through 26.3 | 26.1 through 26.3 | 26.1 through 26.3 | 25 | 15 |
+| 26.4.1 | 26.4.1 | 26.4 and 26.4.1 | 26.4 and 26.4.1 | 26.4 and 26.4.1 | 25 | 6 |
 
-Forge has three ranges between 1.19 and 1.21 because its runtime names changed twice: SRG
-names with the pre-1.20.2 login flow (1.19-1.20.1), SRG names with the reworked login flow
-(1.20.2-1.20.4), and Mojang names from 1.20.6 on. The 1.21.11 build group uses the narrower `1.20.6-1.21` Forge filename. `--groups 1.20.6-1.21` still selects only Forge. For 1.20.2 through 1.20.4, select the earlier Forge group. The `26.4.1` group retains its build target name and runs both protocol 778 (26.4) and 779 (26.4.1) with `--all`.
+Forge 1.16.5 fails on Java 17. Forge 1.17 through 1.18.1 cannot load the bundled libraries, and the 1.19 dedicated server lacks a working JarJar filesystem provider. Use Fabric on those releases. The Forge jars require at least 40.2.3 on 1.18.2 and 42.0.2 on 1.19.1.
 
-The full matrix schedules **45 version and loader combinations** across six groups. Two legacy combinations are excluded. Forge 1.16.5 cannot start on Java 17 at all
-(a pristine server without any mod dies in ModLauncher), and Forge 1.17.1 has no jar-in-jar
-support, so the bundled libraries cannot load - use the Fabric jar on 1.16 / 1.17.
+The login flow changed in 1.20.2 and Forge switched from SRG to Mojang names in 1.20.6. The 1.21.11 group shares a test job across loaders while keeping the narrower `1.20.6-1.21` Forge filename. `--groups 1.20.6-1.21` still selects only Forge. For Forge 1.20.2 through 1.20.4, use `--groups 1.20.2-1.20.4`. The `26.4.1` group tests protocols 778 and 779 with `--all`.

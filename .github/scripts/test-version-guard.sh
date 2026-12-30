@@ -22,6 +22,13 @@ bash "$guard"
 
 # The shared 1.21.11 job must still select the correct jar for each loader.
 plan=$(bash "$root/test/docker/run-tests.sh" --list --all)
+[ "$(wc -l <<< "$plan")" -eq 95 ]
+[ "$(cut -d'|' -f1,3 <<< "$plan" | sort -u | wc -l)" -eq 95 ]
+[ "$(cut -d'|' -f1 <<< "$plan" | sort -u | wc -l)" -eq 42 ]
+if grep -Eq '^1\.(18(\.1)?|19)\|[^|]+\|forge\|' <<< "$plan"; then
+  echo "Forge cannot load bundled dependencies on these versions" >&2
+  exit 1
+fi
 for loader in fabric forge neoforge; do
   range=1.20.2-1.21
   if [ "$loader" = forge ]; then range=1.20.6-1.21; fi

@@ -102,7 +102,7 @@ These changes apply to builds from this checkout. Published 1.0.3 jars can have 
 | Credential changes | Registration and password changes wait for database confirmation. Failed resets preserve the current credential. Admin and panel resets end the session and clear resume credentials. A password change in progress is discarded if its owner disconnects or the credential changes. |
 | Staff access | LuckPerms receives live authentication contexts. Commands from players require an authenticated session for administration. Non-player sources must meet the configured vanilla permission level. |
 | Integrations | Optional Floodgate login, temporary Vanish during sign-in, observer-aware player lists, Carpet actor handling and an API for checking the active connection. |
-| Compatibility | Dedicated Java 25 builds for Minecraft 26.4.1 on Fabric, Forge and NeoForge. Command checks use the dispatcher signature for each build target. |
+| Compatibility | Dedicated Java 25 builds for Minecraft 26.4 and 26.4.1 on Fabric, Forge and NeoForge. Command checks use the dispatcher signature for each build target. |
 
 ## Login modes and account migration
 
@@ -130,13 +130,13 @@ Keep proxy support disabled for direct connections. Run `/authcore validate` to 
 | Area | Change |
 |:---|:---|
 | **Lobby help dialog** | On by default. On Minecraft 1.21.6+, unauthenticated players get a help screen with the server's password rules, privacy tips and their time limit. See [Player Sign-In & Privacy](#-player-sign-in--privacy) |
-| **Forge 1.18 → 26.3** | Three new Forge jars cover 1.20.2 – 1.20.4, 1.20.6 – 1.21.11 and 26.1 – 26.3 |
+| **Forge 1.18.2 → 26.3** | Three new Forge jars cover 1.20.2 – 1.20.4, 1.20.6 – 1.21.11 and 26.1 – 26.3 |
 | **Premium on offline-mode servers** | Verified premium players skip the lobby and keep their real skin. Real Mojang UUIDs are opt-in |
 | **Stricter premium protection** | On offline-mode servers, a premium account without a password can only be joined by its verified owner, even while verification is unavailable |
 | **Stricter proxy sessions** | Malformed login messages and Redis session records never count as a login |
 | **Private logs** | Email addresses are kept out of the security log and mail failure messages |
 | **Safer lobby exit** | Players return to their exact saved position, and leaving the lobby no longer kills them |
-| **Minecraft 26.4.1** | [GitHub Releases](https://github.com/PotenFYR-Studios/AuthCore/releases/tag/v1.0.3) includes dedicated experimental Fabric, Forge and NeoForge jars. All three require Java 25. |
+| **Minecraft 26.4 and 26.4.1** | [GitHub Releases](https://github.com/PotenFYR-Studios/AuthCore/releases/tag/v1.0.3) includes dedicated experimental Fabric, Forge and NeoForge jars. All three require Java 25. |
 
 > [!IMPORTANT]
 > 1.0.3 is updated in place, so an older 1.0.3 jar may be missing some of these changes. Download it again and compare it with `SHA256SUMS` on the [release page](https://github.com/PotenFYR-Studios/AuthCore/releases/latest). Upgrade steps and the full list are in the [changelog](changelogs/changelog.md).
@@ -173,12 +173,12 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 | Jar Artifact | Minecraft Versions | Loader | Target Java | Era & Architecture |
 |:---|:---|:---:|:---:|:---|
 | `authcore-1.16-1.18-fabric-<v>.jar` | **1.16.0 – 1.18.2** | Fabric | 17 | Intermediary mappings era |
-| `authcore-1.16-1.18-forge-<v>.jar` | **1.18 – 1.18.2** | Forge | 17 | SRG mappings era (see the Forge note below for 1.16 / 1.17) |
+| `authcore-1.16-1.18-forge-<v>.jar` | **1.18.2** | Forge | 17 | Requires Forge 40.2.3 or newer |
 | `authcore-1.19-1.20-fabric-<v>.jar` | **1.19.0 – 1.20.1** | Fabric | 17 | Intermediary mappings era |
-| `authcore-1.19-1.20-forge-<v>.jar` | **1.19.0 – 1.20.1** | Forge (also NeoForge 1.20.1) | 17 | SRG mappings era - the big-modpack versions |
+| `authcore-1.19-1.20-forge-<v>.jar` | **1.19.1 – 1.20.1** | Forge | 17 | Requires Forge 42.0.2 or newer |
 | `authcore-1.20.2-1.20.4-forge-<v>.jar` | **1.20.2 – 1.20.4** | Forge | 17 | Last SRG-named Forge line |
 | `authcore-1.20.2-1.21-fabric-<v>.jar` | **1.20.2 – 1.21.11** | Fabric | 21 | Intermediary mappings era |
-| `authcore-1.20.6-1.21-forge-<v>.jar` | **1.20.6 – 1.21.11** | Forge | 21 | Mojang names at runtime (Forge has no 1.20.5 build) |
+| `authcore-1.20.6-1.21-forge-<v>.jar` | **1.20.6 – 1.21.11** | Forge | 21 | Forge has no 1.20.5 or 1.21.2 build. |
 | `authcore-1.20.2-1.21-neoforge-<v>.jar` | **1.20.2 – 1.21.11** | NeoForge | 21 | Mojang names at runtime |
 | `authcore-26.1-26.3-fabric-<v>.jar` | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
 | `authcore-26.1-26.3-forge-<v>.jar` | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
@@ -188,13 +188,13 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 | `authcore-26.4.1-neoforge-<v>.jar` | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
 
 > [!NOTE]
-> Use Fabric on Minecraft 1.16 and 1.17. The first Forge target is 1.18.2. See the [loader matrix](test/README.md#matrix) for the versions covered by the test harness.
+> Use Fabric for 1.16 through 1.18.1 and for 1.19. Forge on these versions cannot start on Java 17 or load the libraries bundled with AuthCore. See the [loader matrix](test/README.md#matrix) for the versions covered by the test harness.
 
 > [!WARNING]
 > **Minecraft 26.4 and 26.4.1** share the experimental Java 25 jars in this checkout. The filename retains the `26.4.1` build target. For 26.4, check the jar metadata before deploying. Earlier 1.0.3 downloads only accept 26.4.1.
 
 > [!TIP]
-> **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). The Docker harness lists target endpoints. Loader availability alone does not verify AuthCore runtime compatibility.
+> **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). The Docker harness lists each supported release. Loader availability alone does not verify AuthCore runtime compatibility.
 
 ---
 
@@ -593,14 +593,14 @@ The Docker harness boots selected Minecraft server versions in Eclipse Temurin c
 # Execute smoke matrix across all loader targets
 test/docker/run-tests.sh --smoke
 
-# Execute full matrix across all range endpoints
+# Run all 95 version and loader combinations
 test/docker/run-tests.sh --all
 
 # Run specific version brackets
 test/docker/run-tests.sh --groups 1.16-1.18 --java 17
 test/docker/run-tests.sh --groups 1.20.2-1.21 --java 21
 test/docker/run-tests.sh --groups 26.1-26.3 --java 25
-test/docker/run-tests.sh --loaders forge --all      # every Forge endpoint
+test/docker/run-tests.sh --loaders forge --all      # all 29 Forge versions
 ```
 
 Each automated test validates:
@@ -610,7 +610,7 @@ Each automated test validates:
 4. Configuration generation, SQLite database initialization, and network port binding.
 5. The in-mod simulation suite (**21/21 checks**): hashing, live database, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, the map give/take lifecycle, map content/QR/captcha and crash-snapshot serialization.
 
-Six build targets produce 14 jars. The endpoint matrix schedules 45 combinations. Preview the selection with `bash test/docker/run-tests.sh --list --all` or run both 26.4.x versions with `--groups 26.4.1 --all`. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
+Six build targets produce 14 jars. The full matrix schedules 95 combinations across 42 Minecraft releases. Preview the selection with `bash test/docker/run-tests.sh --list --all` or run both 26.4.x versions with `--groups 26.4.1 --all`. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
 
 ---
 

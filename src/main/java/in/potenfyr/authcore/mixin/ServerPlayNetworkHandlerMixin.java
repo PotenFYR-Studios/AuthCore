@@ -27,6 +27,7 @@ import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -306,8 +307,7 @@ abstract class ServerPlayNetworkHandlerMixin {
       cancellable = true,
       require = 0)
   private void authCore$onSignedCommandPacket(
-      net.minecraft.network.protocol.game.ServerboundChatCommandSignedPacket packet,
-      CallbackInfo ci) {
+      @Coerce Object packet, CallbackInfo ci) {
 
     if (player == null) return;
     if (in.potenfyr.authcore.models.Lobby.users.isEmpty()) return; // fast path: nobody in limbo

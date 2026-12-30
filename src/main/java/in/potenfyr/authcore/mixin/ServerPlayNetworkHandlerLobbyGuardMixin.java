@@ -252,15 +252,22 @@ abstract class ServerPlayNetworkHandlerLobbyGuardMixin {
     guard(LobbyPacketPolicy.Action.PICK_ITEM, "PICK_ITEM", ci, true);
   }
   *//*?} else {*/
+  /*? if < 26 {*/
+  // Before 1.21.4 the two pick actions shared one packet.
+  @Inject(method = {"handlePickItem(Lnet/minecraft/network/protocol/game/ServerboundPickItemPacket;)V",
+                    "method_12084(Lnet/minecraft/class_2838;)V"},
+      remap = false, at = @At("HEAD"), cancellable = true, require = 0)
+  private void authCore$guardLegacyPickItem(CallbackInfo ci) {
+    guard(LobbyPacketPolicy.Action.PICK_ITEM, "PICK_ITEM", ci, true);
+  }
+  /*?}*/
   @Inject(
       method =
           "handlePickItemFromBlock(Lnet/minecraft/network/protocol/game/ServerboundPickItemFromBlockPacket;)V",
       at = @At("HEAD"),
       cancellable = true,
       require = 0)
-  private void authCore$guardPickItemFromBlock(
-      net.minecraft.network.protocol.game.ServerboundPickItemFromBlockPacket packet,
-      CallbackInfo ci) {
+  private void authCore$guardPickItemFromBlock(CallbackInfo ci) {
     guard(LobbyPacketPolicy.Action.PICK_ITEM, "PICK_ITEM_BLOCK", ci, true);
   }
 
@@ -270,9 +277,7 @@ abstract class ServerPlayNetworkHandlerLobbyGuardMixin {
       at = @At("HEAD"),
       cancellable = true,
       require = 0)
-  private void authCore$guardPickItemFromEntity(
-      net.minecraft.network.protocol.game.ServerboundPickItemFromEntityPacket packet,
-      CallbackInfo ci) {
+  private void authCore$guardPickItemFromEntity(CallbackInfo ci) {
     guard(LobbyPacketPolicy.Action.PICK_ITEM, "PICK_ITEM_ENTITY", ci, true);
   }
   /*?}*/

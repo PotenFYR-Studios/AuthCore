@@ -7,7 +7,7 @@
 # Runs the whole matrix IN PARALLEL on the official, stable eclipse-temurin
 # images (one JRE per Minecraft version group: 17 / 21 / 25).
 #
-# See versions.json for build targets, endpoints and loader-specific jar ranges.
+# See versions.json for build targets, supported versions and loader-specific jar ranges.
 #
 # Each container: downloads its server files itself (Fabric meta / Modrinth /
 # Forge + NeoForge maven, cached in the authcore-test-cache volume or the
@@ -209,7 +209,7 @@ resolve_jar() { # <range> <loader> <build>
 # ---------------------------------------------------------------------------
 # matrix build (SKIP rules applied up front)
 # ---------------------------------------------------------------------------
-log "building test matrix (mode=$MODE)..."
+[ "$LIST_ONLY" = 1 ] || log "building test matrix (mode=$MODE)..."
 
 DESCS=()   # "mc|range|loader|javaMajor|loaderPin|jarPath"
 SKIPS=()   # "mc|range|loader|note"

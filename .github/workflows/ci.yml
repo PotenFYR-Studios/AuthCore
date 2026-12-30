@@ -13,7 +13,7 @@ name: CI
 #   merge       - needs build: collects all the jars, enforces the exact-count gate, publishes
 #                 the shared "authcore-jars" artifact
 #   host-tests  - needs merge: downloads the jars (no rebuild) and runs the Docker harness
-#                 (smoke on push/PR, full range matrix on workflow_dispatch)
+#                 (smoke on PRs, full matrix before publication)
 #   release     - needs merge + host-tests, master pushes (and manual runs on master) only:
 #                 publishes the release for the version in gradle.properties, with SHA256SUMS
 #                 and a build-provenance attestation.
@@ -442,7 +442,7 @@ jobs:
   # ------------------------------------------------------------------
   host-tests:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 65
     needs: merge
     strategy:
       fail-fast: false
@@ -483,15 +483,15 @@ jobs:
             dockertests-${{ runner.os }}-${{ matrix.group }}-
             dockertests-${{ runner.os }}-
 
-      - name: Host-compatibility smoke for group ${{ matrix.group }} (push/PR only)
-        if: github.event_name != 'workflow_dispatch' && matrix.group != '26.4.1'
+      - name: Host-compatibility smoke for group ${{ matrix.group }} (PR only)
+        if: github.event_name == 'pull_request' && matrix.group != '26.4.1'
         env:
           AUTHCORE_TEST_CACHE_DIR: ${{ github.workspace }}/test/docker/.cache
         run: |
           bash test/docker/run-tests.sh --groups ${{ matrix.group }} --java ${{ matrix.java }} --smoke
 
-      - name: Full range-endpoint matrix for group ${{ matrix.group }}
-        if: github.event_name == 'workflow_dispatch' || matrix.group == '26.4.1'
+      - name: Full compatibility matrix for group ${{ matrix.group }}
+        if: github.event_name != 'pull_request' || matrix.group == '26.4.1'
         env:
           AUTHCORE_TEST_CACHE_DIR: ${{ github.workspace }}/test/docker/.cache
         run: |

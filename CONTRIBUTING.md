@@ -43,7 +43,7 @@ bash test/run-security-tests.sh 1.21.11-fabric
 
 # Docker host tests: boot real servers (requires Docker)
 ./gradlew dockerTest                         # smoke set
-bash test/docker/run-tests.sh --all          # full range-endpoint matrix
+bash test/docker/run-tests.sh --all          # full compatibility matrix
 bash test/docker/run-tests.sh --groups 1.20.2-1.21 --java 21 --smoke
 ```
 

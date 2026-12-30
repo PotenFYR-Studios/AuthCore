@@ -180,7 +180,7 @@ cat > "$SERVER_DIR/server.properties" <<EOF
 online-mode=${ONLINE_MODE:-false}
 server-port=$SERVER_PORT
 motd=AuthCore host compatibility test
-level-type=flat
+level-seed=42
 spawn-protection=0
 view-distance=4
 max-players=5
@@ -192,8 +192,9 @@ network-compression-threshold=-1
 gamemode=survival
 hardcore=false
 EOF
-# Older flat-world codecs require a different structures field. Use their defaults.
+# Older flat-world codecs reject these settings. Keep their default generator.
 if [[ ! "$MC_VERSION" =~ ^1\.1[678](\.|$) ]]; then
+  echo 'level-type=flat' >> "$SERVER_DIR/server.properties"
   echo 'generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}' >> "$SERVER_DIR/server.properties"
 fi
 if [[ "$MC_VERSION" == 26.4 || "$MC_VERSION" == 26.4.1 ]]; then
@@ -369,8 +370,6 @@ SEVERE_RE="Uncaught exception in thread|MixinInitialisationError|ModLoadingExcep
 #   - "Fabric API was not found - using mixin fallbacks": mod's own expected
 #     message on Forge/NeoForge
 #   - "LanServerPinger": vanilla LAN broadcast noise in containers
-#   - "No key layers in MapLike[{}]": vanilla worldgen codec noise from
-#     level-type=flat with empty generator-settings, present on pristine servers
 #   - "Couldn't load mod:authcore pack": vanilla probes a built-in resource pack
 #     the mod intentionally does not ship on Forge
 #   - "Assets URL ... unexpected schema": vanilla resource-pack scanner noise on
@@ -380,7 +379,7 @@ SEVERE_RE="Uncaught exception in thread|MixinInitialisationError|ModLoadingExcep
 #   - "preferIPv6Addresses':system": Fabric installer 2.0.1+ sets this JVM property and the older
 #     Netty of Minecraft 1.18.2 / 1.20.1 cannot parse it; it falls back to its default
 WARN_ALLOWLIST_RE="more than one oshi\.[a-z.]*properties file on the classpath|SERVER IS RUNNING IN OFFLINE|no attempt to authenticate usernames|ability for hackers|set .online-mode. to .true.|Can't keep up|Advanced terminal features|Reference map .* could not be read|Ambiguity between arguments|is not correct|Incorrect key .* was corrected|Fabric API was not found|LanServerPinger|Warnings were found|fabric-lifecycle-events-v1|Unable to register Log4j shutdown hook|Assets URL|Honeypot listening on port|Mod file .* is missing mods.toml file|Unable to parse the boolean system property 'java\.net\.preferIPv6Addresses':system "
-ERR_ALLOWLIST_RE="No key layers in MapLike|Couldn't load mod:authcore pack"
+ERR_ALLOWLIST_RE="Couldn't load mod:authcore pack"
 
 # Protocol 778 on 26.4 and 779 on 26.4.1. Stop at the first login response.
 # The local UUID is UUID.nameUUIDFromBytes("OfflinePlayer:LabLocal").

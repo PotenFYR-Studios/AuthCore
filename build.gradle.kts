@@ -121,6 +121,7 @@ val forgeMinecraftMin: String =
 val minecraftRangeForge: String =
     if (modernEra && knownModernLine) "[$forgeMinecraftMin,26.4)"
     else if (minecraftRangeMax == null) "[$forgeMinecraftMin,)"
+    else if (minecraftRangeMax == forgeMinecraftMin) "[$forgeMinecraftMin]"
     else "[$forgeMinecraftMin,$minecraftRangeMax]"
 
 // Dependency pins of the current variant (versions/dependencies/<mc>.properties)
@@ -356,6 +357,10 @@ tasks.withType<ProcessResources>().configureEach {
         doLast {
             val meta = destinationDir.resolve("META-INF")
             meta.resolve("neoforge.mods.toml").copyTo(meta.resolve("mods.toml"), overwrite = true)
+            // Early NeoForge requires a pack descriptor even for a server-only mod.
+            destinationDir.resolve("pack.mcmeta").writeText(
+                """{"pack":{"description":"AuthCore server resources","pack_format":18,"supported_formats":[18,94],"min_format":18,"max_format":94}}""" + "\n"
+            )
         }
     }
 }
