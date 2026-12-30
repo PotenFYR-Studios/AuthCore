@@ -192,8 +192,8 @@ network-compression-threshold=-1
 gamemode=survival
 hardcore=false
 EOF
-if [ "$MC_VERSION" = 26.4.1 ]; then
-  # 26.4.1 defaults to a whitelist. Allow only the synthetic local account.
+if [[ "$MC_VERSION" == 26.4 || "$MC_VERSION" == 26.4.1 ]]; then
+  # 26.4.x defaults to a whitelist. Allow only the synthetic local account.
   echo '[{"uuid":"8323e3b6-23ea-369e-bd41-391abb654bcc","name":"LabLocal"}]' > "$SERVER_DIR/whitelist.json"
   if [ "${AUTHCORE_HYBRID:-false}" = true ]; then
     echo 'enforce-secure-profile=false' >> "$SERVER_DIR/server.properties"
@@ -372,11 +372,13 @@ SEVERE_RE="Uncaught exception in thread|MixinInitialisationError|ModLoadingExcep
 WARN_ALLOWLIST_RE="more than one oshi\.[a-z.]*properties file on the classpath|SERVER IS RUNNING IN OFFLINE|no attempt to authenticate usernames|ability for hackers|set .online-mode. to .true.|Can't keep up|Advanced terminal features|Reference map .* could not be read|Ambiguity between arguments|is not correct|Incorrect key .* was corrected|Fabric API was not found|LanServerPinger|Warnings were found|fabric-lifecycle-events-v1|Unable to register Log4j shutdown hook|Assets URL|Honeypot listening on port|Mod file .* is missing mods.toml file|Unable to parse the boolean system property 'java\.net\.preferIPv6Addresses':system "
 ERR_ALLOWLIST_RE="No key layers in MapLike|Couldn't load mod:authcore pack"
 
-# Protocol 779. Stop at the first login response, before credentials or gameplay.
+# Protocol 778 on 26.4 and 779 on 26.4.1. Stop at the first login response.
 # The local UUID is UUID.nameUUIDFromBytes("OfflinePlayer:LabLocal").
 login_response() (
   exec 7<>"/dev/tcp/127.0.0.1/$GAME_PORT" || return 1
-  printf '\x10\x00\x8b\x06\x09localhost\x63\xdd\x02' >&7
+  local protocol=$'\x8b\x06'
+  if [ "$MC_VERSION" = 26.4 ]; then protocol=$'\x8a\x06'; fi
+  printf '\x10\x00%s\x09localhost\x63\xdd\x02' "$protocol" >&7
   if [ "$1" = local ]; then
     printf '\x1a\x00\x08LabLocal\x83\x23\xe3\xb6\x23\xea\x36\x9e\xbd\x41\x39\x1a\xbb\x65\x4b\xcc' >&7
   else
@@ -440,7 +442,7 @@ if [ "$STATUS" = "ready" ]; then
   if wait_maintenance disabled && [ "$enabled" = 1 ]; then chk_maintenance=1; fi
 
   # Some loaders reject clients after Done until the first server ticks.
-  if [ "$MC_VERSION" = 26.4.1 ]; then
+  if [[ "$MC_VERSION" == 26.4 || "$MC_VERSION" == 26.4.1 ]]; then
     local_reply=2
     if [ "${ONLINE_MODE:-false}" = true ] && [ "${AUTHCORE_HYBRID:-false}" != true ]; then local_reply=1; fi
     login_response local "$local_reply" || routes=failed
@@ -453,8 +455,8 @@ if [ "$STATUS" = "ready" ]; then
   if ! grep -qE "$SEVERE_RE" "$LOG" "$CONSOLE" 2>/dev/null; then
     chk_noCrash=1
   fi
-  # Forge 68.0.2 also reports a missing OSHI provider on a clean server with no mods.
-  if [ "$LOADER_PIN" = "26.4.1-68.0.2" ] && log_has "No SystemInfoProvider found"; then
+  # Both pinned Forge 26.4.x loaders report this on clean servers without mods.
+  if [[ "$LOADER_PIN" == 26.4-67.0.8 || "$LOADER_PIN" == 26.4.1-68.0.2 ]] && log_has "No SystemInfoProvider found"; then
     WARN_ALLOWLIST_RE+='|\[(net\.minecraft\.SystemReport/|minecraft/SystemReport)\]: Failed retrieving info for group (hardware|software)$'
   fi
   # Level-tagged ERROR/FATAL lines fail the run unless allowlisted; WARN lines

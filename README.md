@@ -183,15 +183,15 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 | `authcore-26.1-26.3-fabric-<v>.jar` | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
 | `authcore-26.1-26.3-forge-<v>.jar` | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
 | `authcore-26.1-26.3-neoforge-<v>.jar` | **26.1 – 26.3** | NeoForge | 25 | Official Mojang names |
-| `authcore-26.4.1-fabric-<v>.jar` | **26.4.1** | Fabric | 25 | Experimental |
-| `authcore-26.4.1-forge-<v>.jar` | **26.4.1** | Forge | 25 | Experimental |
-| `authcore-26.4.1-neoforge-<v>.jar` | **26.4.1** | NeoForge | 25 | Experimental |
+| `authcore-26.4.1-fabric-<v>.jar` | **26.4 and 26.4.1** | Fabric | 25 | Experimental |
+| `authcore-26.4.1-forge-<v>.jar` | **26.4 and 26.4.1** | Forge | 25 | Experimental |
+| `authcore-26.4.1-neoforge-<v>.jar` | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
 
 > [!NOTE]
 > Use Fabric on Minecraft 1.16 and 1.17. The first Forge target is 1.18.2. See the [loader matrix](test/README.md#matrix) for the versions covered by the test harness.
 
 > [!WARNING]
-> **Minecraft 26.4.1** requires a dedicated jar. Download the experimental jar for your loader from [GitHub Releases](https://github.com/PotenFYR-Studios/AuthCore/releases/tag/v1.0.3). The 26.1 through 26.3 jars are incompatible with 26.4.1.
+> **Minecraft 26.4 and 26.4.1** share the experimental Java 25 jars in this checkout. The filename retains the `26.4.1` build target. For 26.4, check the jar metadata before deploying. Earlier 1.0.3 downloads only accept 26.4.1.
 
 > [!TIP]
 > **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). The Docker harness lists target endpoints. Loader availability alone does not verify AuthCore runtime compatibility.
@@ -513,7 +513,7 @@ src/
 ```
 
 - **Loader Independence**: Thin entrypoints (`FabricEntry`, `ForgeEntry`, `NeoForgeEntry`) bridge native loader hooks into AuthCore's universal engine.
-- **Unobfuscated 26.x Compatibility**: The 26.x jars use official Mojang names and need no remapping. The login protocol changed in 26.4. Use the dedicated experimental jars for 26.4.1.
+- **Unobfuscated 26.x Compatibility**: The 26.x jars use official Mojang names and need no remapping. The login protocol changed in 26.4. Use the dedicated experimental jars for 26.4 and 26.4.1.
 - **Compatibility checks** cover login, commands, lobby movement, inventories and portal travel. Test your combination of mods and server settings before rollout.
 
 ---
@@ -545,13 +545,13 @@ Gradle toolchains auto-provision **JDK 17, 21, and 25** (one per version group),
 
 ### Experimental: Minecraft 26.4.1
 
-The release includes all three Java 25 jars. CI starts each one in offline, strict online and online hybrid modes before publication. Test your modpack on a disposable server before upgrading.
+These Java 25 jars target 26.4.1 and also accept 26.4. CI checks both versions in offline, strict online and online hybrid modes before publication. Test your modpack on a disposable server before upgrading.
 
 ```bash
 ./gradlew --configure-on-demand :26.4.1-fabric:collectJar :26.4.1-forge:collectJar :26.4.1-neoforge:collectJar
 
 # After building all three loaders (requires Docker)
-test/docker/run-tests.sh --groups 26.4.1
+test/docker/run-tests.sh --groups 26.4.1 --all
 ```
 
 - **Built against**: Fabric Loader 0.20.1 with Fabric API 0.170.1, Forge 68.0.2 and NeoForge 26.4.1.7-beta.
@@ -561,7 +561,7 @@ test/docker/run-tests.sh --groups 26.4.1
 
 ## 🧪 Security Testing
 
-The [test harness](test/README.md) runs 385 logic and security assertions and 86 migration and localization assertions with `--migration`. It also checks dispatcher bindings, session state, credential privacy and permission mapping. The in-server simulation runs 21 checks. The rebuilt Fabric 26.4.1 jar passed all 21 on isolated servers with both `online-mode` settings. The earlier Docker matrix used different jars.
+The [test harness](test/README.md) runs 385 logic and security assertions and 86 migration and localization assertions with `--migration`. It also checks dispatcher bindings, session state, credential privacy and permission mapping. The in-server simulation runs 21 checks. Isolated 26.4 servers on Fabric, Forge and NeoForge passed all 21 checks with both `online-mode` settings. These checks use synthetic server state and do not cover live client sign-in.
 
 ```bash
 # Select a JDK for the target. These examples use Java 25.
@@ -610,7 +610,7 @@ Each automated test validates:
 4. Configuration generation, SQLite database initialization, and network port binding.
 5. The in-mod simulation suite (**21/21 checks**): hashing, live database, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, the map give/take lifecycle, map content/QR/captcha and crash-snapshot serialization.
 
-The full matrix covers 34 combinations, including all three 26.4.1 loaders. Use `--groups 26.4.1` to run only those three. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
+Six build targets produce 14 jars. The endpoint matrix schedules 45 combinations. Preview the selection with `bash test/docker/run-tests.sh --list --all` or run both 26.4.x versions with `--groups 26.4.1 --all`. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
 
 ---
 

@@ -7,10 +7,7 @@
 # Runs the whole matrix IN PARALLEL on the official, stable eclipse-temurin
 # images (one JRE per Minecraft version group: 17 / 21 / 25).
 #
-#   group  range     build    verify endpoints                          released jar
-#   G1     1.16-1.18 1.18.2   1.16.5, 1.17.1, 1.18.2                    authcore-1.16-1.18-*
-#   G2     1.19-1.21 1.21.11  1.19.4, 1.20.6, 1.21.1, 1.21.11           authcore-1.19-1.21-*
-#   G3     26.1-26.3 26.3     26.1.2, 26.2, 26.3                       authcore-26.1-26.3-*
+# See versions.json for build targets, endpoints and loader-specific jar ranges.
 #
 # Each container: downloads its server files itself (Fabric meta / Modrinth /
 # Forge + NeoForge maven, cached in the authcore-test-cache volume or the
@@ -27,15 +24,16 @@
 # Usage:
 #   test/docker/run-tests.sh                 # smoke: every group's BUILD target
 #   test/docker/run-tests.sh --all           # full verify matrix
-#   test/docker/run-tests.sh --REQ_GROUPS 1.19-1.21 --REQ_LOADERS fabric,neoforge
+#   test/docker/run-tests.sh --groups 1.20.2-1.21 --loaders fabric,neoforge
+#   test/docker/run-tests.sh --list --all    # preview without Docker or built jars
 #   test/docker/run-tests.sh --versions 1.21.11,26.2
-#   test/docker/run-tests.sh --jar dist/authcore-1.19-1.21-fabric-1.0.0.jar
+#   test/docker/run-tests.sh --groups 26.4.1 --loaders fabric --jar dist/authcore-26.4.1-fabric-1.0.3.jar
 #   test/docker/run-tests.sh --parallel 6 --timeout 600 --memory 2G
 #   test/docker/run-tests.sh clean           # wipe caches, work dirs, reports
 #
 # Requires: docker, bash 4+, jq (on the host).
 #
-# Exit codes: 0 all PASS/SKIP, 1 any FAIL, 2 nothing tested, 3 docker missing,
+# Exit codes: 0 all scheduled tests passed, 1 failed or missing results, 2 nothing tested, 3 docker missing,
 #             4 no usable jar found.
 # ============================================================================
 set -u
@@ -121,14 +119,14 @@ usage() { grep '^#   ' "$0" | sed 's/^#   //'; exit 0; }
 # ---------------------------------------------------------------------------
 [ -f "$CONFIG" ] || die "missing $CONFIG"
 command -v jq >/dev/null 2>&1 || die "jq is required on the host (https://jqlang.io)"
-command -v docker >/dev/null 2>&1 || die "docker is required"
-
+LIST_ONLY=0
 MODE="smoke"; REQ_GROUPS=""; REQ_LOADERS=""; REQ_JAVA=""; VERSIONS=""; JAR=""
 PARALLEL=4; TIMEOUT=""; MEMORY=""; CPUS=""; NETWORK="bridge"
 while [ $# -gt 0 ]; do
   case "$1" in
     --smoke) MODE="smoke" ;;
     --all) MODE="all" ;;
+    --list) LIST_ONLY=1 ;;
     --groups|--range) REQ_GROUPS="$2"; shift ;;
     --loaders) REQ_LOADERS="$2"; shift ;;
     --java) REQ_JAVA="$2"; shift ;;
@@ -146,8 +144,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
-  || die "Docker is not available. Start Docker Desktop / the docker daemon first." 3
+if [ "$LIST_ONLY" = 0 ]; then
+  docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
+    || die "Docker is not available. Start Docker Desktop / the docker daemon first." 3
+elif [ "$MODE" = clean ]; then
+  die "--list cannot be combined with clean" 2
+fi
 
 if [ "$MODE" = "clean" ]; then
   log "cleaning caches, work dirs and reports..."
@@ -221,11 +223,6 @@ LOADER_FILTER_OK() {
   local l; for l in ${REQ_LOADERS//,/ }; do [ "$l" = "$1" ] && return 0; done
   return 1
 }
-VERSION_FILTER_OK() {
-  [ -z "$VERSIONS" ] && return 0
-  local v; for v in ${VERSIONS//,/ }; do [ "$v" = "$1" ] && return 0; done
-  return 1
-}
 
 JAVA_FILTER_OK() {
   [ -z "$REQ_JAVA" ] && return 0
@@ -236,49 +233,41 @@ JAVA_FILTER_OK() {
 NGROUPS=$(jqw '.groups | length' "$CONFIG")
 for ((gi=0; gi<NGROUPS; gi++)); do
   GROUP=$(jqw -c ".groups[$gi]" "$CONFIG")
-  RANGE=$(jqw -r '.range' <<<"$GROUP")
+  GROUP_RANGE=$(jqw -r '.range' <<<"$GROUP")
   BUILD=$(jqw -r '.build' <<<"$GROUP")
   JMAJOR=$(jqw -r '.javaMajor' <<<"$GROUP")
-  GROUP_FILTER_OK "$RANGE" || continue
   JAVA_FILTER_OK "$JMAJOR" || continue
+
+  SCAN=$(jqw -r '.scanPattern // empty' <<<"$GROUP")
+  # version list priority: --versions > --smoke (build target) > verify list
+  if [ -n "$VERSIONS" ]; then
+    VLIST=""
+    for cand in ${VERSIONS//,/ }; do
+      if [ "$cand" = "$BUILD" ] || ([ -n "$SCAN" ] && [[ "$cand" =~ $SCAN ]]); then
+        VLIST="$VLIST $cand"
+      fi
+    done
+  elif [ "$MODE" = "smoke" ]; then
+    VLIST="$BUILD"
+  else
+    VLIST=$(jqw -r '.verify | join(" ")' <<<"$GROUP")
+  fi
 
   NLOADERS=$(jqw '.loaders | length' <<<"$GROUP")
   for ((li=0; li<NLOADERS; li++)); do
     LOADER=$(jqw -r ".loaders[$li]" <<<"$GROUP")
     LOADER_FILTER_OK "$LOADER" || continue
+    RANGE=$(jqw -r --arg loader "$LOADER" '.jarRanges[$loader] // .range' <<<"$GROUP")
+    # The 1.21.11 Forge jar keeps its narrower range and its old group selector.
+    GROUP_FILTER_OK "$GROUP_RANGE" || GROUP_FILTER_OK "$RANGE" || continue
 
     JARPATH=""
-    if [ -n "$JAR" ]; then
-      [ -f "$JAR" ] || die "--jar not found: $JAR" 4
-      JARPATH="$(cd "$(dirname "$JAR")" && pwd)/$(basename "$JAR")"
-    else
-      JARPATH=$(resolve_jar "$RANGE" "$LOADER" "$BUILD" || true)
-    fi
-    [ -n "$JARPATH" ] || die "no jar for $RANGE/$LOADER - build first: test/build.sh (looked in dist/ and versions/$BUILD-$LOADER/build/libs)" 4
-
-    SCAN=$(jqw -r '.scanPattern // empty' <<<"$GROUP")
-    # version list priority: --versions > --smoke (build target) > verify list
-    if [ -n "$VERSIONS" ]; then
-      VLIST=""
-      for cand in ${VERSIONS//,/ }; do
-        if [ "$cand" = "$BUILD" ] || ([ -n "$SCAN" ] && [[ "$cand" =~ $SCAN ]]); then
-          VLIST="$VLIST $cand"
-        fi
-      done
-    elif [ "$MODE" = "smoke" ]; then
-      VLIST="$BUILD"
-    else
-      VLIST=$(jqw -r '.verify | join(" ")' <<<"$GROUP")
-    fi
-
     for MC in $VLIST; do
-      VERSION_FILTER_OK "$MC" || continue
-
       PIN=""
       if [ "$LOADER" != "fabric" ]; then
         PIN=$(jqw -r --arg mc "$MC" --arg ld "$LOADER" '.loaderPins[$mc][$ld] // empty' <<<"$GROUP")
         if [ -z "$PIN" ]; then
-          SKIPS+=("$MC|$RANGE|$LOADER|no $LOADER pin for Minecraft $MC in versions.json loaderPins (loader does not exist for this MC version)")
+          SKIPS+=("$MC|$RANGE|$LOADER|no $LOADER pin for Minecraft $MC in this jar range")
           continue
         fi
       fi
@@ -294,12 +283,28 @@ for ((gi=0; gi<NGROUPS; gi++)); do
           1.17.1) SKIPS+=("$MC|$RANGE|$LOADER|Forge 1.17.1 has no jar-in-jar support (added in Forge 1.18), so the bundled libraries cannot load - use the Fabric jar on 1.17.x"); continue ;;
         esac
       fi
-      DESCS+=("$MC|$RANGE|$LOADER|$JMAJOR|$PIN|$JARPATH")
+      # Only require jars that actually have an eligible server in this selection.
+      if [ -z "$JARPATH" ]; then
+        if [ "$LIST_ONLY" = 1 ]; then
+          JARPATH="authcore-$RANGE-$LOADER-*.jar"
+        elif [ -n "$JAR" ]; then
+          [ -f "$JAR" ] || die "--jar not found: $JAR" 4
+          JARPATH="$(cd "$(dirname "$JAR")" && pwd)/$(basename "$JAR")"
+        else
+          JARPATH=$(resolve_jar "$RANGE" "$LOADER" "$BUILD" || true)
+        fi
+        [ -n "$JARPATH" ] || die "no jar for $RANGE/$LOADER - build first: test/build.sh (looked in dist/ and versions/$BUILD-$LOADER/build/libs)" 4
+      fi
+      DESCS+=("$MC|$GROUP_RANGE|$LOADER|$JMAJOR|$PIN|$JARPATH")
     done
   done
 done
 
 [ ${#DESCS[@]} -gt 0 ] || { log "nothing to test (matrix empty)."; exit 2; }
+if [ "$LIST_ONLY" = 1 ]; then
+  printf '%s\n' "${DESCS[@]}"
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # harness images (one per Java major, built in parallel; rebuilt when the
@@ -369,7 +374,7 @@ run_one() { # <mc>|<range>|<loader>|<javaMajor>|<pin>|<jarPath>  <index>
   # - verified against the version the banner prints inside the container.
   local base version
   base=$(basename "$jarpath" .jar)
-  version=${base#"authcore-$range-$loader-"}
+  version=${base#*"-$loader-"}
 
   # Server state lives in a NAMED VOLUME (Linux-side ext4), never on a Windows
   # bind mount: the Forge/NeoForge installers write thousands of small library
@@ -548,5 +553,5 @@ done
 echo
 echo "PASS=$PASS FAIL=$FAIL SKIP=$SKIP"
 echo "Report: test/docker/report/$TS/report.md"
-[ "$FAIL" -eq 0 ] || exit 1
+[ "$FAIL" -eq 0 ] && [ "$PASS" -eq "${#DESCS[@]}" ] || die "Expected ${#DESCS[@]} successful server tests, got $PASS" 1
 exit 0

@@ -20,6 +20,15 @@ trap cleanup EXIT
 guard="$root/.github/scripts/version-guard.sh"
 bash "$guard"
 
+# The shared 1.21.11 job must still select the correct jar for each loader.
+plan=$(bash "$root/test/docker/run-tests.sh" --list --all)
+for loader in fabric forge neoforge; do
+  range=1.20.2-1.21
+  if [ "$loader" = forge ]; then range=1.20.6-1.21; fi
+  grep -F "1.21.11|1.20.2-1.21|$loader|21|" <<< "$plan" | grep -Fq "|authcore-$range-$loader-*.jar"
+  grep -Fq "26.4|26.4.1|$loader|25|" <<< "$plan"
+done
+
 reject() {
   local file=$1 edit=$2 reason=$3
   sed "$edit" "$root/$file" > "$file"

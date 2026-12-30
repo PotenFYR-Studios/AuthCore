@@ -87,6 +87,7 @@ val minecraftRangeMin: String =
         midEra -> "1.19"
         parsedVersion < "26" -> "1.20.2"
         knownModernLine -> "26.1"
+        gameVersion == "26.4.1" -> "26.4"
         else -> gameVersion // future line: the built version is the minimum
     }
 val minecraftRangeMax: String? =
@@ -156,6 +157,7 @@ val neoforgeRange: String =
     when {
         parsedVersion < "26" -> "[20.2.59-beta,)"
         knownModernLine -> "[26.1.0,)"
+        gameVersion == "26.4.1" -> "[26.4.0.34-beta,)"
         else -> "[$gameVersion,)" // future line: minimum is the built version
     }
 val fabricLoaderRange: String =

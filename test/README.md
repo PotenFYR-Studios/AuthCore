@@ -18,12 +18,12 @@ The runner defaults to 1.21.11-fabric. It runs Gradle compileJava and exports th
 
 To test the packaged jar, set `AUTHCORE_TEST_JAR=dist/authcore-26.1-26.3-fabric-1.0.3.jar` before the Git Bash command. To exercise vanilla online startup, run `AUTHCORE_ONLINE_MODE=true bash test/docker/run-tests.sh --groups 26.1-26.3`. The default is offline. Add `--all` to cover every verification version in that group. Use `--groups 26.4.1` to isolate the three experimental jars.
 
-For 26.4.1, build the three dedicated jars with the command in [the README](../README.md#experimental-minecraft-2641). Run these three cases in an isolated Docker environment.
+For 26.4 and 26.4.1, build the three dedicated jars with the command in [the README](../README.md#experimental-minecraft-2641). Run these three cases in an isolated Docker environment.
 
 ```bash
-bash test/docker/run-tests.sh --groups 26.4.1
-AUTHCORE_ONLINE_MODE=true bash test/docker/run-tests.sh --groups 26.4.1
-AUTHCORE_ONLINE_MODE=true AUTHCORE_HYBRID=true bash test/docker/run-tests.sh --groups 26.4.1
+bash test/docker/run-tests.sh --groups 26.4.1 --all
+AUTHCORE_ONLINE_MODE=true bash test/docker/run-tests.sh --groups 26.4.1 --all
+AUTHCORE_ONLINE_MODE=true AUTHCORE_HYBRID=true bash test/docker/run-tests.sh --groups 26.4.1 --all
 ```
 
 The harness waits for the maintenance cycle, then sends two synthetic login hellos over loopback. It checks that a premium claim always receives a challenge, and that the whitelisted offline identity receives a challenge only under strict online policy. The clients disconnect before session verification or gameplay. The hybrid case requires `AUTHCORE_HYBRID=true` with `AUTHCORE_ONLINE_MODE=true`. Before the in-server simulation, the harness waits for the tagged zombie and cow to be visible to the entity selector.
@@ -103,8 +103,10 @@ per-loader mixin targets are exercised on every endpoint.
 
 ```bash
 test/build.sh                        # jars first (or --jar <path>)
-test/docker/run-tests.sh             # smoke: every group's BUILD target (11 runs)
+test/docker/run-tests.sh             # smoke: every group's BUILD target (14 runs)
 test/docker/run-tests.sh --all       # full verify matrix (all range endpoints)
+test/docker/run-tests.sh --list --all  # preview without Docker or built jars
+test/docker/run-tests.sh --list --versions 1.20.3,1.21.8,26.4
 test/docker/run-tests.sh --groups 1.20.2-1.21 --loaders fabric
 test/docker/run-tests.sh --parallel 6 --timeout 600
 test/docker/run-tests.sh clean       # wipe caches + work dirs + reports
@@ -119,24 +121,21 @@ server logs (`logs/<mc>-<loader>/`), with `latest.md`/`latest.json` copies at
 
 ## Matrix
 
-Defined in `test/docker/versions.json` - one released jar per (range, loader)
-group, verified on every endpoint of its range:
+Each row in `test/docker/versions.json` represents a build target. `--all` schedules the endpoints below. Use `--versions` for additional candidates. A loader pin identifies an available installer and does not establish runtime compatibility.
 
 | Range         | Build target | Loaders                 | Verify endpoints                | Java |
 |:--------------|:-------------|:------------------------|:--------------------------------|:-----|
 | 1.16-1.18     | 1.18.2       | Fabric, Forge           | 1.16.5, 1.17.1, 1.18.2          | 17   |
 | 1.19-1.20     | 1.20.1       | Fabric, Forge           | 1.19.2, 1.19.4, 1.20.1          | 17   |
 | 1.20.2-1.20.4 | 1.20.4       | Forge                   | 1.20.2, 1.20.4                  | 17   |
-| 1.20.2-1.21   | 1.21.11      | Fabric, NeoForge        | 1.20.6, 1.21.1, 1.21.11         | 21   |
-| 1.20.6-1.21   | 1.21.11      | Forge                   | 1.20.6, 1.21.1, 1.21.5, 1.21.11 | 21   |
-| 26.1-26.3     | 26.3         | Fabric, Forge, NeoForge | 26.1.2, 26.2, 26.3              | 25   |
-| 26.4.1        | 26.4.1       | Fabric, Forge, NeoForge | 26.4.1                          | 25   |
+| 1.20.2-1.21   | 1.21.11      | Fabric, Forge, NeoForge | 1.20.6, 1.21.1, 1.21.5, 1.21.11 | 21   |
+| 26.1-26.3     | 26.3         | Fabric, Forge, NeoForge | 26.1, 26.1.1, 26.1.2, 26.2, 26.3 | 25   |
+| 26.4.1        | 26.4.1       | Fabric, Forge, NeoForge | 26.4, 26.4.1                    | 25   |
 
 Forge has three ranges between 1.19 and 1.21 because its runtime names changed twice: SRG
 names with the pre-1.20.2 login flow (1.19-1.20.1), SRG names with the reworked login flow
-(1.20.2-1.20.4), and Mojang names from 1.20.6 on. The 1.20.6-1.21 jar is additionally verified
-on 1.21.5 and 1.21.11 because Forge replaced its event bus in between (1.21.6).
+(1.20.2-1.20.4), and Mojang names from 1.20.6 on. The 1.21.11 build group uses the narrower `1.20.6-1.21` Forge filename. `--groups 1.20.6-1.21` still selects only Forge. For 1.20.2 through 1.20.4, select the earlier Forge group. The `26.4.1` group retains its build target name and runs both protocol 778 (26.4) and 779 (26.4.1) with `--all`.
 
-The full matrix runs **34 version and loader combinations** including the three dedicated 26.4.1 targets. Two legacy combinations are excluded. Forge 1.16.5 cannot start on Java 17 at all
+The full matrix schedules **45 version and loader combinations** across six groups. Two legacy combinations are excluded. Forge 1.16.5 cannot start on Java 17 at all
 (a pristine server without any mod dies in ModLauncher), and Forge 1.17.1 has no jar-in-jar
 support, so the bundled libraries cannot load - use the Fabric jar on 1.16 / 1.17.
