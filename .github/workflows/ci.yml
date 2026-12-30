@@ -537,6 +537,7 @@ jobs:
           name: host-test-report-${{ matrix.group }}
           path: |
             test/docker/report/
+            !test/docker/report/**/jars/
 
   # ------------------------------------------------------------------
   # Release: one release per mod.version, created once and then updated in place (jars

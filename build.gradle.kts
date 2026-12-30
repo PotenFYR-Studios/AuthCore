@@ -350,6 +350,13 @@ sourceSets.main.get().java.srcDir(
 // would advertise a stale version after every bump.
 tasks.withType<ProcessResources>().configureEach {
     filesMatching("bungee.yml") { expand("version" to modVersion) }
+    // NeoForge 20.2-20.4 discovers mods through the old descriptor name.
+    if (mod.isNeoforge && gameVersion == "1.21.11") {
+        doLast {
+            val meta = destinationDir.resolve("META-INF")
+            meta.resolve("neoforge.mods.toml").copyTo(meta.resolve("mods.toml"), overwrite = true)
+        }
+    }
 }
 
 // Forge 26.x: Stonecraft generates the mod's pack.mcmeta in the pre-1.21.9 shape

@@ -18,7 +18,7 @@ FROM eclipse-temurin:${JAVA_MAJOR}-jre-noble
 ARG JAVA_MAJOR
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends curl jq \
+ && apt-get install -y --no-install-recommends curl jq unzip \
  && rm -rf /var/lib/apt/lists/*
 
 COPY server-entrypoint.sh /usr/local/bin/authcore-entrypoint.sh

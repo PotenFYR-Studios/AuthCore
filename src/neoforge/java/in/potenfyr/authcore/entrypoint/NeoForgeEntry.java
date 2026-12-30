@@ -2,7 +2,6 @@
 package in.potenfyr.authcore.entrypoint;
 
 import net.minecraft.server.level.ServerPlayer;
-import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -20,14 +19,13 @@ import net.neoforged.neoforge.server.ServerLifecycleHooks;
 @Mod("authcore")
 public class NeoForgeEntry {
 
-  public NeoForgeEntry(IEventBus modEventBus, net.neoforged.fml.ModContainer container) {
+  public NeoForgeEntry() {
     in.potenfyr.authcore.AuthCoreServer.start();
 
     // Native event-bus hooks are active: the fallback mixins must not fire in parallel
     // (otherwise join/leave/tick would be processed twice on every Forge-like server).
     in.potenfyr.authcore.events.ServerEvents.nativeJoinActive = true;
     in.potenfyr.authcore.events.ServerEvents.nativeLeaveActive = true;
-    in.potenfyr.authcore.events.ServerEvents.nativeTickActive = true;
 
     NeoForge.EVENT_BUS.addListener(
         RegisterCommandsEvent.class,
@@ -52,6 +50,18 @@ public class NeoForgeEntry {
             in.potenfyr.authcore.events.ServerEvents.onPlayerLeave(player.connection);
         });
 
+    // Early 20.x uses TickEvent.ServerTickEvent. Leave the vanilla tick mixin active there.
+    try {
+      Class.forName("net.neoforged.neoforge.event.tick.ServerTickEvent$Post", false,
+          NeoForgeEntry.class.getClassLoader());
+      registerTick();
+      in.potenfyr.authcore.events.ServerEvents.nativeTickActive = true;
+    } catch (ClassNotFoundException legacyEventBus) {
+      // ServerEventsFallbackTickMixin supplies the tick.
+    }
+  }
+
+  private static void registerTick() {
     NeoForge.EVENT_BUS.addListener(
         ServerTickEvent.Post.class,
         (ServerTickEvent.Post event) -> {

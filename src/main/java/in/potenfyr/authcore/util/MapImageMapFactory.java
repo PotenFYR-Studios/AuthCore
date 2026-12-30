@@ -43,9 +43,8 @@ public final class MapImageMapFactory {
     }
     writeColors(data, colors);
     *//*?} else {*/
-    ItemStack stack = net.minecraft.world.item.MapItem.create(level, 0, 0, (byte) 0, false, false);
-    net.minecraft.world.level.saveddata.maps.MapId id =
-        stack.get(net.minecraft.core.component.DataComponents.MAP_ID);
+    ItemStack stack = createStack(level);
+    net.minecraft.world.level.saveddata.maps.MapId id = mapComponent(stack);
     if (id == null) return null;
     MapItemSavedData data = level.getMapData(id);
     if (data == null) return null;
@@ -55,6 +54,45 @@ public final class MapImageMapFactory {
     /*?}*/
     return stack;
   }
+
+  /*? if >= 1.20.5 {*/
+  private static ItemStack createStack(ServerLevel level) {
+    try {
+      return net.minecraft.world.item.MapItem.create(level, 0, 0, (byte) 0, false, false);
+    } catch (NoSuchMethodError olderSignature) {
+      // 1.21.2-1.21.4 take Level instead of ServerLevel. Fabric uses intermediary names.
+      for (var method : net.minecraft.world.item.MapItem.class.getMethods()) {
+        if (!java.lang.reflect.Modifier.isStatic(method.getModifiers())
+            || method.getReturnType() != ItemStack.class
+            || !java.util.Arrays.equals(method.getParameterTypes(), new Class<?>[] {
+                net.minecraft.world.level.Level.class, int.class, int.class, byte.class,
+                boolean.class, boolean.class})) continue;
+        try {
+          return (ItemStack) method.invoke(null, level, 0, 0, (byte) 0, false, false);
+        } catch (ReflectiveOperationException failed) {
+          throw new IllegalStateException("Cannot create a filled map", failed);
+        }
+      }
+      throw olderSignature;
+    }
+  }
+
+  private static net.minecraft.world.level.saveddata.maps.MapId mapComponent(ItemStack stack) {
+    var key = net.minecraft.core.component.DataComponents.MAP_ID;
+    try {
+      return stack.get(key);
+    } catch (NoSuchMethodError olderAccessor) {
+      // Before 1.21.5 Fabric maps the inherited component getter to method_57824.
+      try {
+        return (net.minecraft.world.level.saveddata.maps.MapId) ItemStack.class
+            .getMethod("method_57824", net.minecraft.core.component.DataComponentType.class)
+            .invoke(stack, key);
+      } catch (ReflectiveOperationException failed) {
+        throw new IllegalStateException("Cannot read the filled map ID", failed);
+      }
+    }
+  }
+  /*?}*/
 
   /** Writes all 16384 pixels into the saved data, using the accessor each runtime offers. */
   private static void writeColors(MapItemSavedData data, byte[] colors) {
@@ -187,8 +225,7 @@ public final class MapImageMapFactory {
     /*? if < 1.20.5 {*/
     /*return legacyMapId(stack);
     *//*?} else {*/
-    net.minecraft.world.level.saveddata.maps.MapId id =
-        stack.get(net.minecraft.core.component.DataComponents.MAP_ID);
+    net.minecraft.world.level.saveddata.maps.MapId id = mapComponent(stack);
     return id == null ? -1 : id.id();
     /*?}*/
   }

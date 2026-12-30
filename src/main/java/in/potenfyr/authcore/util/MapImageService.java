@@ -68,8 +68,7 @@ public final class MapImageService {
   /** Whether the runtime supports the server-side map-data API for this build. */
   public static boolean isSupported() {
     if (!MapImageRenderer.MODERN_MAP_API) return true; // 1.16-1.18 NBT path
-    // MapItem.create/MapId only share one signature from 1.21.2 onward; older endpoints of the
-    // 1.19-1.21 range keep the feature disabled gracefully instead of crashing.
+    // The factory also handles the older Level and component signatures on 1.21.2-1.21.4.
     return versionAtLeast("1.21.2");
   }
 
@@ -189,7 +188,7 @@ public final class MapImageService {
         AuthCoreServer.LOGGER.warn(
             false,
             "Map images are unavailable on this Minecraft version (the 1.19-1.21 jar needs "
-                + "1.20.5+ for the data-component map API) - the feature stays disabled.");
+                + "1.21.2+ for the data-component map API) - the feature stays disabled.");
       }
       return false;
     }
@@ -362,7 +361,20 @@ public final class MapImageService {
     /*? if < 1.21.5 {*/
     /*return inventory.selected;
     *//*?} else {*/
-    return inventory.getSelectedSlot();
+    try {
+      return inventory.getSelectedSlot();
+    } catch (NoSuchMethodError olderInventory) {
+      for (String field : new String[] {"selected", "field_7545"}) {
+        try {
+          return inventory.getClass().getField(field).getInt(inventory);
+        } catch (NoSuchFieldException ignored) {
+          // Try the other runtime name.
+        } catch (IllegalAccessException failed) {
+          throw new IllegalStateException("Cannot read the selected slot", failed);
+        }
+      }
+      throw olderInventory;
+    }
     /*?}*/
   }
 

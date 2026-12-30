@@ -181,6 +181,7 @@ online-mode=${ONLINE_MODE:-false}
 server-port=$SERVER_PORT
 motd=AuthCore host compatibility test
 level-type=flat
+generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}
 spawn-protection=0
 view-distance=4
 max-players=5
@@ -259,7 +260,8 @@ case "$LOADER" in
     # Installer-based boot: forge/neoforge download their libraries at install time.
     # A truncated/corrupt library jar (flaky download) makes the boot die with
     # "zip END header not found". Scan only the boot-critical jars.
-    is_valid_zip() { [ -n "$1" ] && [ -f "$1" ] && tail -c 22 "$1" | head -c 4 | od -An -tx1 | grep -q '50 4b 05 06'; }
+    # ZIP comments can follow the end record. Check the directory instead of a fixed offset.
+    is_valid_zip() { [ -f "$1" ] && unzip -Z1 "$1" >/dev/null 2>&1; }
     critical_ok() {
       [ -n "$(find "$SERVER_DIR/libraries" -name unix_args.txt 2>/dev/null | head -1)" ] || return 1
       local f any=0
