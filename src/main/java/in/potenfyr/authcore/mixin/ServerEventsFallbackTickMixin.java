@@ -25,6 +25,11 @@ import net.fabricmc.api.Environment;
 @SuppressWarnings({"mapping", "unresolvable-target"})
 abstract class ServerEventsFallbackTickMixin {
 
+  @Inject(method = "stopServer()V", at = @At("HEAD"), require = 0)
+  private void authCore$stopContexts(CallbackInfo ci) {
+    in.potenfyr.authcore.network.McApiManager.PermissionUtil.stopContexts();
+  }
+
   @Inject(
       method = "tickServer(Ljava/util/function/BooleanSupplier;)V",
       at = @At("RETURN"),

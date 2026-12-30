@@ -707,6 +707,12 @@ public final class ClientGuard {
 
   // ------------------------------------------------------------------ tick loop
 
+  private static void kickExpired(ServerPlayer player, long elapsedMs) {
+    AuthCoreServer.LOGGER.toKick(
+        false, player.connection, AuthCoreServer.messages.promptUserAuthenticationExpiredTimeout,
+        in.potenfyr.authcore.util.TimeManager.toDuration(Math.max(1000L, elapsedMs)));
+  }
+
   /** Per-tick driver: ghost/settings watchdogs, re-challenges, risk enforcement. */
   public static void tick(net.minecraft.server.MinecraftServer server) {
     Config.Session.ClientGuardConfig cfg = config();
@@ -737,7 +743,7 @@ public final class ClientGuard {
           p.ghostArmed = true;
         }
         if (idle > cfg.ghostKickAfterSec * 1000L) {
-          AuthCoreServer.LOGGER.toKick(false, player.connection, AuthCoreServer.messages.promptUserAuthenticationExpiredTimeout);
+          kickExpired(player, now - p.joinMs);
           AuthCoreServer.LOGGER.warn(
               false, "{} was kicked as a ghost client (no activity for {}s)", p.username, cfg.ghostKickAfterSec);
           continue;
@@ -752,7 +758,7 @@ public final class ClientGuard {
           p.addSignal(p.attestationOk ? Signal.ATTESTATION_LOST : Signal.COMPANION_SPOOF);
           if (p.attestationOk) {
             // downgrade: force re-login for a companion that stopped answering
-            AuthCoreServer.LOGGER.toKick(false, player.connection, AuthCoreServer.messages.promptUserAuthenticationExpiredTimeout);
+            kickExpired(player, now - p.joinMs);
             p.attestationOk = false;
             continue;
           }
@@ -801,7 +807,7 @@ public final class ClientGuard {
               "AuthCore - Risk Kick",
               "**" + p.username + "** kicked at risk **" + p.risk + "** - signals: `" + p.signals + "`",
               0xE74C3C);
-          AuthCoreServer.LOGGER.toKick(false, player.connection, AuthCoreServer.messages.promptUserAuthenticationExpiredTimeout);
+          kickExpired(player, now - p.joinMs);
           continue;
         }
         if (p.risk >= cfg.riskAlertThreshold && !p.notified) {

@@ -34,7 +34,13 @@ extract_archive() {
   rm -rf "$tmp_dir"
   mkdir -p "$tmp_dir"
   if [[ "$archive" == *.zip ]]; then
-    unzip -q -o "$archive" -d "$tmp_dir"
+    if command -v unzip >/dev/null; then
+      unzip -q -o "$archive" -d "$tmp_dir"
+    elif command -v jar >/dev/null; then
+      (cd "$tmp_dir" && jar xf "$archive")
+    else
+      tar -xf "$archive" -C "$tmp_dir"
+    fi
   elif [[ "$archive" == *.tar.gz ]]; then
     tar -xzf "$archive" -C "$tmp_dir"
   fi
@@ -66,6 +72,11 @@ dl_jdk() {
     url="$url_linux"
   fi
 
+  if [ -x "$JARS_DIR/$label/bin/javac" ] || [ -f "$JARS_DIR/$label/bin/javac.exe" ]; then return; fi
+  if ! command -v tar >/dev/null && ! command -v unzip >/dev/null && ! command -v jar >/dev/null; then
+    echo "Install an archive extractor before downloading a JDK" >&2
+    exit 1
+  fi
   dl "$url" "$out_archive"
   extract_archive "$out_archive" "$JARS_DIR/${label}"
 }

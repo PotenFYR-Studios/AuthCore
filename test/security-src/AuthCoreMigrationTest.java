@@ -2,6 +2,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import in.potenfyr.authcore.AuthCoreServer;
 import in.potenfyr.authcore.util.HoconConf;
+import in.potenfyr.authcore.util.PlayerEntryImporter;
+import in.potenfyr.authcore.util.Database;
+import in.potenfyr.authcore.models.User;
+import in.potenfyr.authcore.security.Encrypter;
+import in.potenfyr.authcore.security.Backups;
+import java.sql.DriverManager;
+import java.util.UUID;
 
 /**
  * Verifies the message-enrichment migration end-to-end: an OLD-style messages.conf (blank
@@ -12,6 +19,40 @@ import in.potenfyr.authcore.util.HoconConf;
 public class AuthCoreMigrationTest {
 
   public static void main(String[] args) throws Exception {
+    testPlayerEntryImport();
+    for (String lang : new String[] {"de", "es", "fr", "pt", "ru", "zh"}) {
+      String path = "assets/authcore/lang/messages-" + lang + ".conf";
+      var resource = AuthCoreMigrationTest.class.getClassLoader().getResource(path);
+      if (resource == null)
+        resource = Path.of(System.getProperty("authcore.test.repo"), "src/main/resources", path).toUri().toURL();
+      var locale = org.spongepowered.configurate.hocon.HoconConfigurationLoader.builder().url(resource).build().load();
+      for (String key : new String[] {"invitation-required", "invitation-issued", "mode-proof",
+          "user-registration-limit", "user-name-lookup-unavailable"})
+        check(lang + " " + key, !locale.node("prompt-" + key, "message", "text").getString("").isBlank());
+    }
+    try (var db = DriverManager.getConnection("jdbc:sqlite::memory:"); var sql = db.createStatement()) {
+      UUID old = UUID.randomUUID(), next = UUID.randomUUID();
+      sql.execute("CREATE TABLE USERS(uuid TEXT PRIMARY KEY, username TEXT)");
+      sql.execute("INSERT INTO USERS VALUES('" + old + "','Alice')");
+      sql.execute("CREATE TABLE PASSWORD_HISTORY(uuid TEXT)");
+      sql.execute("INSERT INTO PASSWORD_HISTORY VALUES('" + old + "')");
+      try {
+        in.potenfyr.authcore.util.IdentityRepair.move(db, "Alice", old, next);
+        throw new AssertionError("Missing history table");
+      } catch (java.sql.SQLException expected) {
+        check("repair rolls back history", sql.executeQuery("SELECT uuid FROM PASSWORD_HISTORY").getString(1).equals(old.toString()));
+      }
+      sql.execute("CREATE TABLE LOGIN_HISTORY(uuid TEXT)");
+      in.potenfyr.authcore.util.IdentityRepair.move(db, "Alice", old, next);
+      check("repair moves history", sql.executeQuery("SELECT uuid FROM PASSWORD_HISTORY").getString(1).equals(next.toString()));
+      sql.execute("INSERT INTO USERS VALUES('" + old + "','Bob')");
+      try {
+        in.potenfyr.authcore.util.IdentityRepair.move(db, "Alice", next, old);
+        throw new AssertionError("Occupied UUID");
+      } catch (java.sql.SQLException expected) {
+        check("occupied ID rejected", db.getAutoCommit());
+      }
+    }
     Path dir = AuthCoreServer.configPath;
     Files.createDirectories(dir);
 
@@ -164,7 +205,172 @@ public class AuthCoreMigrationTest {
     if (failed > 0) System.exit(1);
   }
 
+  private static void testPlayerEntryImport() throws Exception {
+    var source = Files.createTempFile("player-entry-source", ".db");
+    var export = Files.createTempFile("player-entry-mongo", ".json");
+    String password = "SyntheticOnly42!";
+    String hash = Encrypter.hash("bcrypt", password);
+    String argon = com.password4j.Argon2Function.getInstance(65536, 10, 1, 32, com.password4j.types.Argon2.I)
+        .hash(password, "0123456789abcdef").getResult();
+    // Synthetic record serialized by PlayerEntryV1 3.5.3 with a fresh verifier per run.
+    String data = """
+        {"password":"%s","last_ip":"192.0.2.17","last_authenticated_date":"1970-01-01T00:00:00Z","login_tries":2,"last_kicked_date":"1970-01-01T00:00:00Z","online_account":"FALSE","registration_date":"2024-03-31T01:58:00+01:00[Europe/Berlin]","data_version":1}
+        """.formatted(hash);
+    String id = UUID.nameUUIDFromBytes("OfflinePlayer:Alice".getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    String real = UUID.randomUUID().toString();
+    try (var db = DriverManager.getConnection("jdbc:sqlite:" + source);
+         var insert = db.createStatement()) {
+      insert.execute("CREATE TABLE players(username, username_lower, uuid, data)");
+      try (var row = db.prepareStatement("INSERT INTO players VALUES (?,?,?,?)")) {
+        row.setString(1, "Alice"); row.setString(2, "alice"); row.setString(3, id); row.setString(4, data);
+        row.executeUpdate();
+        row.setString(1, "Bob"); row.setString(2, "bob"); row.setString(3, real);
+        row.setString(4, data.replace(hash, "").replace("FALSE", "TRUE")); row.executeUpdate();
+      }
+    }
+    var snapshot = Files.readAllBytes(source);
+    var importer = new PlayerEntryImporter();
+    try (var db = DriverManager.getConnection("jdbc:sqlite:" + source.toUri() + "?mode=ro")) {
+      importer.readSql(db, "players");
+    }
+    check("read-only source", java.util.Arrays.equals(snapshot, Files.readAllBytes(source)));
+    check("sanitized preview", importer.ready() && !importer.report().contains(hash)
+        && !importer.report().contains("Alice") && !importer.report().contains(real));
+    try (var db = DriverManager.getConnection("jdbc:sqlite::memory:"); var sql = db.createStatement()) {
+      Database.connection = db;
+      Database.load();
+      check("staging schema initialized", !Database.migrationBlocked);
+      sql.execute("CREATE TRIGGER interrupt BEFORE INSERT ON USERS WHEN NEW.username='Bob' BEGIN SELECT RAISE(ABORT,'test'); END");
+      try {
+        importer.apply(db);
+        throw new AssertionError("expected interruption");
+      } catch (java.sql.SQLException expected) {
+        try (var result = sql.executeQuery("SELECT count(*) FROM USERS")) {
+          check("interruption rolls back", result.next() && result.getInt(1) == 0);
+        }
+      }
+      sql.execute("DROP TRIGGER interrupt");
+      check("import repeated", importer.apply(db) == 2 && importer.apply(db) == 0);
+      try (var result = sql.executeQuery("SELECT * FROM USERS ORDER BY username")) {
+        check("offline verifier works without IP", result.next() && result.getString("ipAddress") == null
+            && Encrypter.verify(password, result.getString("password"), result.getString("passwordEncryption")));
+        check("premium identity preserved", result.next() && real.equals(result.getString("uuid"))
+            && result.getString("password") == null && "online-mode".equals(result.getString("mode")));
+      }
+      User alice = User.forJoin("Alice", UUID.fromString(id));
+      check("imported password row resolves", alice != null && alice.isRegistered.get());
+      testCredentialLifecycle(db, alice);
+      UUID next = UUID.randomUUID();
+      var bind = User.class.getDeclaredMethod("bindJoinedId", UUID.class);
+      bind.setAccessible(true);
+      check("UUID update succeeds", Boolean.TRUE.equals(bind.invoke(alice, next)));
+      try (var result = sql.executeQuery("SELECT uuid FROM USERS WHERE username='Alice'")) {
+        check("UUID update leaves a single row", result.next() && next.toString().equals(result.getString(1)) && !result.next());
+      }
+      sql.execute("INSERT INTO USERS(uuid,username) VALUES ('" + id + "','ALICE')");
+      try {
+        User.forJoin("Alice", next);
+        throw new AssertionError("Ambiguous identity admitted");
+      } catch (java.sql.SQLException expected) {
+        check("case collision rejected", true);
+      }
+      var farm = AuthCoreServer.config.session.authIntelligence.registrationFarm;
+      farm.maxPersistentAccountsPerIp = 1;
+      farm.notifyAdmins = false;
+      check("first registration permitted", alice.allowRegistrationAddress("2001:db8::1"));
+      alice.update("test");
+      var second = new User(UUID.randomUUID(), "Other", 0L, false);
+      check("same IPv6 address capped", !second.allowRegistrationAddress("2001:db8:0:0:0:0:0:1"));
+      farm.blockExcess = false;
+      check("warning mode", second.allowRegistrationAddress("2001:db8::1"));
+      farm.blockExcess = true;
+      farm.exemptIps.add("2001:db8::/32");
+      check("CIDR exemption", second.allowRegistrationAddress("2001:db8::1"));
+    } finally {
+      Database.connection = null;
+    }
+    var doc = new com.google.gson.JsonObject();
+    doc.addProperty("username", "Alice"); doc.addProperty("username_lower", "alice");
+    doc.addProperty("uuid", id); doc.addProperty("data", data.replace(hash, argon));
+    Files.writeString(export, doc.toString());
+    var mongo = new PlayerEntryImporter();
+    mongo.readMongo(export);
+    check("Mongo export and Argon2i compatibility", mongo.ready() && Encrypter.verify(password, argon, "argon2i"));
+    check("earlier provider labels still verify", Encrypter.verify(password, argon, "legacy-argon2i"));
+    mongo.read("ALICE", "alice", id, data);
+    check("duplicate name and ID", !mongo.ready() && mongo.report().contains("collisions=1"));
+    for (String rejected : new String[] {"{}", data.replace(hash, "unsupported"), data.replace(hash, ""),
+        data.replace("FALSE", "UNKNOWN"), data.replace("{", "{\"forced_uuid\":\"" + real + "\",")}) {
+      var review = new PlayerEntryImporter();
+      review.read("Alice", "alice", id, rejected);
+      check("requires reviewed recovery", !review.ready() && review.reviewQueue().size() == 1
+          && !review.reviewQueue().toString().contains(hash));
+    }
+    Files.delete(source);
+    Files.delete(export);
+  }
+
   private static int passed = 0;
+  private static void testCredentialLifecycle(java.sql.Connection db, User account) throws Exception {
+    String original = account.password;
+    String algorithm = account.passwordEncryption;
+    int keep = AuthCoreServer.config.passwordRules.historySize;
+    AuthCoreServer.config.passwordRules.historySize = 2;
+    String token = account.issueSessionToken();
+    account.lastAuthenticatedMs = System.currentTimeMillis();
+    account.mfaVerified = true;
+    account.verifiedThisJoin = true;
+    account.passwordProvenOn = new Object();
+    try (var sql = db.createStatement()) {
+      check("empty reset keeps old credential", !account.replacePassword(original, algorithm, null, true)
+          && original.equals(account.password) && algorithm.equals(account.passwordEncryption));
+      check("stale reset ignored", !account.replacePassword("old", algorithm, "replacement", true));
+      sql.execute("CREATE TRIGGER failCredentials BEFORE INSERT ON USERS BEGIN SELECT RAISE(ABORT,'test'); END");
+      check("failed password write keeps session and credential",
+          !account.replacePassword(original, algorithm, "replacement", true)
+              && original.equals(account.password) && account.verifySessionToken(token));
+      try (var history = sql.executeQuery("SELECT count(*) FROM PASSWORD_HISTORY")) {
+        check("history rolls back with failed password write", history.next() && history.getInt(1) == 0);
+      }
+      var candidate = new User(UUID.randomUUID(), "NewAccount", 1, false);
+      candidate.registerHashed(null, algorithm, original);
+      check("failed registration is not cached", !candidate.isRegistered.get() && User.getUser(candidate.uuid) == null);
+      sql.execute("DROP TRIGGER failCredentials");
+      String replacement = Encrypter.hash("pbkdf2", "Synthetic-test-245!");
+      check("reset committed", account.replacePassword(original, "pbkdf2", replacement, true));
+      check("admin reset revokes proofs and resume", !account.verifySessionToken(token)
+          && account.sessionTokenIssuedMs == 0 && account.lastAuthenticatedMs == 0
+          && !account.mfaVerified && !account.verifiedThisJoin && account.passwordProvenOn == null);
+      check("delayed result cannot overwrite reset", !account.replacePassword(original, algorithm, original, false));
+      try (var rows = sql.executeQuery("SELECT u.password, h.passwordHash FROM USERS u JOIN PASSWORD_HISTORY h ON u.uuid=h.uuid")) {
+        check("password and history committed together", rows.next() && replacement.equals(rows.getString(1))
+            && original.equals(rows.getString(2)) && !rows.next());
+      }
+      int cached = User.users.size();
+      Path export = Backups.exportUsersJson();
+      Path first = Backups.backupSqlite();
+      Path second = Backups.backupSqlite();
+      try {
+        String json = Files.readString(export);
+        check("export contains both users without credentials or new cached sessions",
+            com.google.gson.JsonParser.parseString(json).getAsJsonArray().size() == 2
+                && !json.contains(replacement) && !json.contains(original) && User.users.size() == cached);
+        check("consecutive snapshots keep both files", !first.equals(second) && Files.exists(first));
+        try (var copy = DriverManager.getConnection("jdbc:sqlite:" + second.toAbsolutePath());
+            var read = copy.createStatement();
+            var rows = read.executeQuery("SELECT password FROM USERS WHERE username='Alice'")) {
+          check("snapshot reopens with updated credential", rows.next() && replacement.equals(rows.getString(1)));
+        }
+      } finally {
+        Files.deleteIfExists(export);
+        Files.deleteIfExists(first);
+        Files.deleteIfExists(second);
+      }
+    } finally {
+      AuthCoreServer.config.passwordRules.historySize = keep;
+    }
+  }
+
   private static int failed = 0;
 
   private static void check(String name, boolean condition) {

@@ -245,18 +245,10 @@ public class Logger {
     // The live connection is the source of truth for the disconnect: a user that was removed
     // from the cache/database in the meantime (unregister/delete) must never silently skip
     // the kick - the player would stay online with a broken account state.
-    if (payload.logout.delaySec > 0)
-      TaskScheduler.getInstance()
-          .setTimeout(
-              () -> {
-                // The player entity + the user's active flag gate the disconnect; a user
-                // that was deleted in the meantime (unregister/delete) must NOT prevent it.
-                if (target.player != null && (user == null || user.isActive))
-                  disconnectSafely(target, reason);
-              },
-              payload.logout.delaySec * 1000L);
-    else if (target.player != null && (user == null || user.isActive))
-      disconnectSafely(target, reason);
+    if (payload.logout.delaySec > 0 && user != null && user.isActive && user.connection == target)
+      TaskScheduler.getInstance().setTimeout(
+          () -> disconnectSafely(target, reason), payload.logout.delaySec * 1000L);
+    else disconnectSafely(target, reason);
 
     return value;
   }

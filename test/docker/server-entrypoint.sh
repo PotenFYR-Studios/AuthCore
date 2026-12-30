@@ -49,6 +49,7 @@ mkdir -p "$RESULT_DIR" "$LOG_DIR" "$CACHE_DIR"
 cd "$SERVER_DIR" || { echo "FATAL: cannot cd to $SERVER_DIR"; exit 1; }
 
 # Mirror everything (provisioning included) into the archived console file.
+: > "$CONSOLE"
 exec > >(tee -a "$CONSOLE") 2>&1
 
 echo "== authcore host-test container: MC=$MC_VERSION loader=$LOADER ($JAVA_LABEL) =="
@@ -176,7 +177,7 @@ esac
 echo "eula=true" > "$SERVER_DIR/eula.txt"
 
 cat > "$SERVER_DIR/server.properties" <<EOF
-online-mode=false
+online-mode=${ONLINE_MODE:-false}
 server-port=$SERVER_PORT
 motd=AuthCore host compatibility test
 level-type=flat
@@ -191,6 +192,13 @@ network-compression-threshold=-1
 gamemode=survival
 hardcore=false
 EOF
+if [ "$MC_VERSION" = 26.4.1 ]; then
+  # 26.4.1 defaults to a whitelist. Allow only the synthetic local account.
+  echo '[{"uuid":"8323e3b6-23ea-369e-bd41-391abb654bcc","name":"LabLocal"}]' > "$SERVER_DIR/whitelist.json"
+  if [ "${AUTHCORE_HYBRID:-false}" = true ]; then
+    echo 'enforce-secure-profile=false' >> "$SERVER_DIR/server.properties"
+  fi
+fi
 
 # ============================================================================
 # Functional integration config (opt-in via FUNCTIONAL=1)
@@ -204,6 +212,7 @@ if [ "${FUNCTIONAL:-0}" = "1" ]; then
   mkdir -p "$SERVER_DIR/config/authcore"
   cat > "$SERVER_DIR/config/authcore/session.conf" <<EOF
 session {
+  authentication { online-mode-hybrid=${AUTHCORE_HYBRID:-false} }
   web-panel {
     enabled=true
     host="127.0.0.1"
@@ -270,17 +279,16 @@ case "$LOADER" in
       # Hard cap: a stalled installer connection (rate-limited CDNs under
       # parallel load, or slow bind-mount writes) must fail the run, not hang it.
       timeout 1500 java -jar "$SERVER_DIR/installer.jar" --installServer \
-        < /dev/null >> "$CONSOLE" 2>&1 || fail "$LOADER installer failed (exit $?)"
+        < /dev/null >> "$CONSOLE" 2>&1
     }
 
     if ! critical_ok; then
       # Resume-friendly reinstall: drop only the corrupt/incomplete outputs so the
       # installer skips every download it can verify.
       clean_critical
-      run_installer
-      if ! critical_ok; then
+      if ! run_installer || ! critical_ok; then
         clean_critical
-        run_installer
+        run_installer || fail "$LOADER installer failed on retry (exit $?)"
       fi
       critical_ok || fail "boot-critical library jars are corrupt after two installer runs"
     fi
@@ -338,7 +346,7 @@ SEVERE_RE="Uncaught exception in thread|MixinInitialisationError|ModLoadingExcep
 
 # Known-benign log lines (extend ONLY for noise that provably has no effect on
 # the mod - never to mask real regressions):
-#   - offline-mode notices: the harness deliberately boots with online-mode=false
+#   - offline-mode notices: expected when testing online-mode=false
 #   - "Can't keep up": CI containers are CPU-throttled, vanilla tick lag is noise
 #   - "Advanced terminal features": jline without a TTY, cosmetic
 #   - "Reference map ... could not be read": intermediary-era jars ship without a
@@ -364,6 +372,34 @@ SEVERE_RE="Uncaught exception in thread|MixinInitialisationError|ModLoadingExcep
 WARN_ALLOWLIST_RE="more than one oshi\.[a-z.]*properties file on the classpath|SERVER IS RUNNING IN OFFLINE|no attempt to authenticate usernames|ability for hackers|set .online-mode. to .true.|Can't keep up|Advanced terminal features|Reference map .* could not be read|Ambiguity between arguments|is not correct|Incorrect key .* was corrected|Fabric API was not found|LanServerPinger|Warnings were found|fabric-lifecycle-events-v1|Unable to register Log4j shutdown hook|Assets URL|Honeypot listening on port|Mod file .* is missing mods.toml file|Unable to parse the boolean system property 'java\.net\.preferIPv6Addresses':system "
 ERR_ALLOWLIST_RE="No key layers in MapLike|Couldn't load mod:authcore pack"
 
+# Protocol 779. Stop at the first login response, before credentials or gameplay.
+# The local UUID is UUID.nameUUIDFromBytes("OfflinePlayer:LabLocal").
+login_response() (
+  exec 7<>"/dev/tcp/127.0.0.1/$GAME_PORT" || return 1
+  printf '\x10\x00\x8b\x06\x09localhost\x63\xdd\x02' >&7
+  if [ "$1" = local ]; then
+    printf '\x1a\x00\x08LabLocal\x83\x23\xe3\xb6\x23\xea\x36\x9e\xbd\x41\x39\x1a\xbb\x65\x4b\xcc' >&7
+  else
+    printf '\x1a\x00\x08LabClaim\x75\xad\xae\x13\xdc\x90\x41\x16\x9b\xce\x1b\x75\x83\x14\x95\x41' >&7
+  fi
+  # Skip the frame length VarInt. Packet 1 requests verification, 2 finishes login.
+  local n byte length=0
+  for n in 1 2 3; do
+    byte=$(timeout 8 od -An -tu1 -N1 <&7)
+    [ -n "$byte" ] || return 1
+    length=$((length | ((byte & 127) << (7 * (n - 1)))))
+    if (( byte < 128 )); then
+      (( length > 0 && length <= 65536 )) || return 1
+      byte=$(timeout 8 od -An -tu1 -N1 <&7)
+      timeout 8 head -c "$((length - 1))" <&7 >/dev/null || return 1
+      echo "login route $1 received $byte, expected $2"
+      [ "$byte" -eq "$2" ]
+      return
+    fi
+  done
+  return 1
+)
+routes=ok
 if [ "$STATUS" = "ready" ]; then
   sleep 2   # let the server tick a few times after Done
 
@@ -383,25 +419,43 @@ if [ "$STATUS" = "ready" ]; then
 
   cmd "authcore reload"
   cmd "authcore list players"
+  cmd "authcore list sessions"
   cmd "authcore list online-players"
   cmd "authcore list offline-players"
   cmd "authcore validate"
   cmd "authcore backup"
   # Maintenance mode round-trip (toggle on, confirm, toggle off)
+  # Saving configuration can stall the server thread on busy disks.
+  wait_maintenance() {
+    for ((attempt=0; attempt<30; attempt++)); do
+      log_has "Maintenance mode $1" && return 0
+      sleep 1
+    done
+    return 1
+  }
   cmd "authcore maintenance on"
-  sleep 1
-  MAINT_ON=$(grep -c -i "maintenance.*enabled\|maintenance mode.*on" "$LOG" "$CONSOLE" 2>/dev/null | awk -F: '{s+=$2} END {print s}')
+  enabled=0
+  wait_maintenance ENABLED && enabled=1
   cmd "authcore maintenance off"
-  sleep 1
-  MAINT_OFF=$(grep -c -i "maintenance.*disabled\|maintenance mode.*off" "$LOG" "$CONSOLE" 2>/dev/null | awk -F: '{s+=$2} END {print s}')
-  [ "${MAINT_ON:-0}" -ge 1 ] && [ "${MAINT_OFF:-0}" -ge 1 ] && chk_maintenance=1
-  echo "maintenance: on-hits=${MAINT_ON:-0} off-hits=${MAINT_OFF:-0}"
+  if wait_maintenance disabled && [ "$enabled" = 1 ]; then chk_maintenance=1; fi
+
+  # Some loaders reject clients after Done until the first server ticks.
+  if [ "$MC_VERSION" = 26.4.1 ]; then
+    local_reply=2
+    if [ "${ONLINE_MODE:-false}" = true ] && [ "${AUTHCORE_HYBRID:-false}" != true ]; then local_reply=1; fi
+    login_response local "$local_reply" || routes=failed
+    login_response claimed 1 || routes=failed
+  fi
 
   # --- 1) mod loads successfully, no errors, no warnings ----------------------
   # The mod banner prints only when the mod actually constructed and initialized.
   log_has "AuthCore - The Fortress Framework" && chk_modLoaded=1
   if ! grep -qE "$SEVERE_RE" "$LOG" "$CONSOLE" 2>/dev/null; then
     chk_noCrash=1
+  fi
+  # Forge 68.0.2 also reports a missing OSHI provider on a clean server with no mods.
+  if [ "$LOADER_PIN" = "26.4.1-68.0.2" ] && log_has "No SystemInfoProvider found"; then
+    WARN_ALLOWLIST_RE+='|\[(net\.minecraft\.SystemReport/|minecraft/SystemReport)\]: Failed retrieving info for group (hardware|software)$'
   fi
   # Level-tagged ERROR/FATAL lines fail the run unless allowlisted; WARN lines
   # fail unless they match the allowlist above.
@@ -474,6 +528,11 @@ if [ "$STATUS" = "ready" ]; then
     # in-mod simulation needs them to exist before it runs. Tagged for cleanup below.
     cmd 'summon minecraft:zombie ~2 ~1 ~ {Tags:["authcore_selftest"]}'
     cmd 'summon minecraft:cow ~3 ~1 ~ {Tags:["authcore_selftest"]}'
+    # Slow starts can queue the summons and simulation on the same tick. Wait for both entities.
+    for _ in $(seq 1 10); do
+      cmd 'execute if entity @e[type=minecraft:cow,tag=authcore_selftest,limit=1] if entity @e[type=minecraft:zombie,tag=authcore_selftest,limit=1] run say AUTHCORE_TARGETS_READY'
+      grep -aq 'AUTHCORE_TARGETS_READY' "$CONSOLE" "$LOG" 2>/dev/null && break
+    done
 
     # In-mod simulation suite (owner-only command, enabled only by this test config).
     # Runs real hashing, the live database, the landing/support geometry with dummy objects
@@ -519,9 +578,9 @@ if [ "$STATUS" = "ready" ]; then
   log_has 'Done (' && chk_ready=1
 
   # --- 2b) server-type auto-detection + banner DATA correctness ----------------
-  # The harness boots online-mode=false: the mod must detect and report the real
-  # server mode (its premium/session behavior depends entirely on this).
-  log_has "Server session-authentication detected: offline-mode" && chk_serverMode=1
+  expected_mode=offline-mode
+  [ "${ONLINE_MODE:-false}" = true ] && expected_mode=online-mode
+  log_has "Server session-authentication detected: $expected_mode" && chk_serverMode=1
   # The banner must carry REAL loaded data, not the slf4j-style placeholder {}
   # (a literal {} means the value was never substituted - broken logging).
   log_has "  Minecraft        : $MC_VERSION" && chk_bannerMc=1
@@ -532,7 +591,7 @@ if [ "$STATUS" = "ready" ]; then
 
   # --- 3) admin command markers + startup artifacts ----------------------------
   log_has "AuthCoreServer configuration files has been reloaded successfully!" && chk_reload=1
-  log_has "List of Players in Authcore:" && chk_listPlayers=1
+  log_has "List of Players in Authcore:" && log_has "List of Sessions in Authcore:" && chk_listPlayers=1
   log_has "List of Online-Players in Authcore:" && chk_listOnline=1
   log_has "List of Offline-Players in Authcore:" && chk_listOffline=1
   log_has "Validation finished with" && chk_validate=1
@@ -577,6 +636,7 @@ fi
 
 # --- verdict -----------------------------------------------------------------
 FAILURES=""
+[ "$routes" = ok ] || FAILURES=" login-routing"
 chk_mcVersionMatch=1
 if [ "$STATUS" != "ready" ]; then
   FAILURES="server $STATUS (no 'Done (' line)"

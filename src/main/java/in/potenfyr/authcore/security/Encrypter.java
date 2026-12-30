@@ -127,6 +127,10 @@ public final class Encrypter {
   public static boolean verify(String password, String storedHash, String algorithm) {
     if (storedHash == null || password == null || storedHash.isEmpty()) return false;
 
+    // Match V1 imports by their encoded format, including rows with older provider labels.
+    if (storedHash.startsWith("$argon2i$v=19$m=65536,t=10,p=1$"))
+      return tryVerify(password, storedHash, "argon2i");
+
     // Try the declared algorithm first (self-contained hashes).
     if (tryVerify(password, storedHash, algorithm)) return true;
 
@@ -158,6 +162,7 @@ public final class Encrypter {
       if ("pbkdf2".equals(algo)) return pbkdf2Verify(password, storedHash);
 
       return switch (algo) {
+        case "argon2i" -> Argon2Function.getInstance(65536, 10, 1, 32, Argon2.I).check(password, storedHash);
         case "argon2" -> ARGON2.check(password, storedHash);
         case "bcrypt" -> BCRYPT.check(password, storedHash);
         case "scrypt" -> SCRYPT.check(password, storedHash);
@@ -169,10 +174,7 @@ public final class Encrypter {
     } catch (Exception err) {
       return AuthCoreServer.LOGGER.debug(
           false,
-          "Stored hash '{}' is not valid for algorithm '{}' - trying other algorithms:",
-          summarize(storedHash),
-          algorithm,
-          err);
+          "Invalid stored credential format for algorithm {}", algorithm);
     }
   }
 
@@ -257,12 +259,6 @@ public final class Encrypter {
     if (h.matches("(?i)[0-9a-f]{128}")) return "sha-512";
     if (h.matches("(?i)[0-9a-f]{32}")) return "md5";
     return null;
-  }
-
-  /** Truncated preview of a stored hash for log lines (never log full password hashes). */
-  private static String summarize(String storedHash) {
-    if (storedHash == null) return "null";
-    return storedHash.length() <= 24 ? storedHash : storedHash.substring(0, 24) + "...";
   }
 
   // ------------------------------------------------------------------

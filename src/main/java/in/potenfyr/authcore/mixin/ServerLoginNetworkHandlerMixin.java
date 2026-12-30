@@ -73,6 +73,8 @@ abstract class ServerLoginNetworkHandlerMixin {
     // accept flow instead (no session check, offline UUID kept); when disallowed, disconnect
     // with a clear message.
     if (AuthCoreServer.isServerOnline()) {
+      if (!AuthCoreServer.config.session.authentication.onlineModeHybrid
+          || AuthCoreServer.config.session.proxySupport.enabled) return;
       if (!AuthCoreServer.config.session.authentication.allowOfflinePlayers) {
         this.disconnect(
             in.potenfyr.authcore.compat.Compat.text(
@@ -81,6 +83,10 @@ abstract class ServerLoginNetworkHandlerMixin {
         ci.cancel();
         return;
       }
+      /*? if >= 26.4 {*/
+      /*// The vanilla hello handler validates login state before choosing its login path.
+      return;
+      *//*?} else {*/
       if (in.potenfyr.authcore.compat.Compat.loginAcceptOffline(this, username)) {
         AuthCoreServer.LOGGER.debug(
             true,
@@ -92,6 +98,7 @@ abstract class ServerLoginNetworkHandlerMixin {
       // Fail-safe: when the offline accept flow is unavailable on this version, vanilla
       // handles the connection (the cracked client is rejected by the normal session check).
       return;
+      /*?}*/
     }
 
     // Bedrock restriction
@@ -159,7 +166,7 @@ abstract class ServerLoginNetworkHandlerMixin {
 
     Object idValue = invoke(profile, "getId", "id");
     if (idValue instanceof java.util.UUID verifiedId)
-      AuthCoreServer.markPremiumVerified(verifiedId);
+      AuthCoreServer.markPremiumVerified(verifiedId, in.potenfyr.authcore.compat.Compat.networkConnection(this));
   }
 
   /**

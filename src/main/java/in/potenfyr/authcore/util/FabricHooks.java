@@ -72,15 +72,47 @@ public final class FabricHooks {
     @SuppressWarnings("unchecked")
     com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack> d =
         (com.mojang.brigadier.CommandDispatcher<net.minecraft.commands.CommandSourceStack>) dispatcher;
+    /*? if >= 26.4 {*/
+    /*var live = d;
+    d = new com.mojang.brigadier.CommandDispatcher<>();
+    for (String alias : new String[] {"l", "reg"}) {
+      var existing = live.getRoot().getChild(alias);
+      if (existing != null) d.getRoot().addChild(existing);
+    }
+    *//*?}*/
     Register.load(d);
     Login.load(d);
     Account.load(d);
     Discord.load(d);
     Admin.load(d);
     /*? if >= 26.4 {*/
-    /*in.potenfyr.authcore.command.CommandTree.applyLimboFilter(d);
+    /*for (var node : d.getRoot().getChildren()) {
+      if (live.getRoot().getChild(node.getName()) != null) continue;
+      if (node.getRedirect() == null) live.getRoot().addChild(guardedCopy(node, source -> true));
+    }
+    for (var node : d.getRoot().getChildren()) {
+      if (node.getRedirect() == null || live.getRoot().getChild(node.getName()) != null) continue;
+      var target = live.getRoot().getChild(node.getRedirect().getName());
+      if (target != null) live.register(net.minecraft.commands.Commands.literal(node.getName()).redirect(target));
+    }
     *//*?}*/
   }
+
+  /*? if >= 26.4 {*/
+  /*// ParseBox and SuggestionBox only accept vanilla predicates. The parser has no player
+  // identity, so check the full original path against the executing CommandSourceStack.
+  private static com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.CommandSourceStack> guardedCopy(
+      com.mojang.brigadier.tree.CommandNode<net.minecraft.commands.CommandSourceStack> node,
+      java.util.function.Predicate<net.minecraft.commands.CommandSourceStack> parent) {
+    var allowed = parent.and(in.potenfyr.authcore.command.CommandTree.sourceRule(node));
+    var builder = node.createBuilder().requires(net.minecraft.server.permissions.PermissionProviderCheck.ALWAYS_PASS.cast());
+    var command = node.getCommand();
+    if (command != null) builder.executes(ctx ->
+        allowed.test(ctx.getSource()) ? command.run(ctx) : 0);
+    for (var child : node.getChildren()) builder.then(guardedCopy(child, allowed));
+    return builder.build();
+  }
+  *//*?}*/
 
   /**
    * Registers the item-use and entity damage/death hooks.

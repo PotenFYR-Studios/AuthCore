@@ -474,13 +474,21 @@ public final class WebPanel {
     }
   }
 
-  private static JsonObject overview() {
+  private static java.util.Set<UUID> hiddenPlayers() throws Exception {
+    if (!in.potenfyr.authcore.compat.Compat.isModLoaded("vanish")) return java.util.Set.of();
+    var result = new java.util.concurrent.CompletableFuture<java.util.Set<UUID>>();
+    onServerThread(() -> result.complete(in.potenfyr.authcore.integration.ModIntegrations.hiddenFrom(null)));
+    return result.get(2, java.util.concurrent.TimeUnit.SECONDS);
+  }
+
+  private static JsonObject overview() throws Exception {
+    var hidden = hiddenPlayers();
     JsonObject json = new JsonObject();
 
     // Online/lobby/locked come from the live cache; registered/premium counts are
     // database-backed so the panel stays fast on servers with 100k+ registered users.
-    long online = User.users.values().stream().filter(u -> u.isActive).count();
-    long lobby = User.users.values().stream().filter(u -> u.isInLobby.get()).count();
+    long online = User.users.values().stream().distinct().filter(u -> !hidden.contains(u.uuid) && u.isActive).count();
+    long lobby = User.users.values().stream().distinct().filter(u -> !hidden.contains(u.uuid) && u.isInLobby.get()).count();
     long locked = User.users.values().stream().filter(User::isLocked).count();
     long registered = in.potenfyr.authcore.models.User.countRegistered();
     long premium = in.potenfyr.authcore.models.User.countByMode("online-mode");
@@ -497,11 +505,13 @@ public final class WebPanel {
     return json;
   }
 
-  private static JsonObject players() {
+  private static JsonObject players() throws Exception {
+    var hidden = hiddenPlayers();
     JsonArray list = new JsonArray();
 
     // Memory-friendly: bounded DB query instead of iterating the in-memory cache
     for (in.potenfyr.authcore.models.User user : in.potenfyr.authcore.models.User.fetchPlayersPublic(500, null)) {
+      if (hidden.contains(user.uuid)) continue;
       JsonObject o = new JsonObject();
       o.addProperty("username", user.username);
       o.addProperty("nickname", user.nickname);
@@ -523,13 +533,14 @@ public final class WebPanel {
     return json;
   }
 
-  private static JsonObject history(String uuidParam) {
+  private static JsonObject history(String uuidParam) throws Exception {
     JsonArray list = new JsonArray();
 
     if (uuidParam != null) {
       try {
         UUID uuid = UUID.fromString(uuidParam);
-        for (String line : User.fetchLoginHistory(uuid, 20)) list.add(line);
+        if (!hiddenPlayers().contains(uuid))
+          for (String line : User.fetchLoginHistory(uuid, 20)) list.add(line);
       } catch (IllegalArgumentException ignored) {
         // invalid uuid -> empty list
       }
@@ -549,6 +560,10 @@ public final class WebPanel {
     }
     if (request == null || !request.has("action")) return error("Missing 'action'");
 
+    for (String field : java.util.List.of("action", "uuid", "value", "discordId")) {
+      if (request.has(field) && (!request.get(field).isJsonPrimitive()
+          || !request.getAsJsonPrimitive(field).isString())) return error("Expected string for " + field);
+    }
     String action = request.get("action").getAsString();
     String uuidStr = request.has("uuid") ? request.get("uuid").getAsString() : null;
 
@@ -627,8 +642,11 @@ public final class WebPanel {
         return ok("Unlocked " + user.username);
       }
       case "delete" -> {
+        if (!new com.google.gson.JsonPrimitive(true).equals(request.get("confirm")))
+          return error("Deletion requires confirmation");
         onServerThread(
             () -> {
+              if (User.users.get(uuid) != user) return;
               user.kick(AuthCoreServer.messages.promptUserDataDeleted, "Web Panel");
               user.delete("Deleted from the web panel", true);
             });
@@ -647,34 +665,28 @@ public final class WebPanel {
           return error(
               "Password rejected by the server policy: "
                   + in.potenfyr.authcore.security.Security.Password.violationText(violation));
-        // Hashing + field mutation + DB write all happen on the SERVER thread: the HTTP worker
-        // thread must never touch a live User (the old code mutated password fields and wrote the
-        // database from the panel thread, racing the server tick and the shared JDBC connection).
-        final boolean[] hashed = {true};
-        final String newPassword = password;
-        onServerThread(
-            () -> {
-              try {
-                user.recordPasswordHistory();
-                user.passwordEncryption =
-                    in.potenfyr.authcore.security.Encrypter.newCredentialAlgorithm(
-                        AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
-                user.password = Encrypter.hash(user.passwordEncryption, newPassword);
-                if (user.password == null) {
-                  user.passwordEncryption = null;
-                  hashed[0] = false;
-                  return;
-                }
-                user.update("Password set from the web panel");
-              } catch (RuntimeException err) {
-                hashed[0] = false;
-                AuthCoreServer.LOGGER.debug(false, "Web panel password reset failed:", err);
-              }
-            });
-        SecurityLog.log("WEB_PASSWORD", user.username + " password reset from the web panel");
-        return hashed[0]
-            ? ok("Password update scheduled for " + user.username)
-            : error("Password hashing failed - password not changed");
+        // Hash on the HTTP worker. Only the server thread can commit the result and end a session.
+        String previous = user.password;
+        String algorithm = Encrypter.newCredentialAlgorithm(AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
+        String hash = Encrypter.hash(algorithm, password);
+        if (hash == null) return error("Password hashing failed");
+        var reset = new java.util.concurrent.FutureTask<Boolean>(() -> {
+          if (User.users.get(uuid) != user || !user.replacePassword(previous, algorithm, hash, true))
+            return false;
+          SecurityLog.log("WEB_PASSWORD", user.username + " password reset from the web panel");
+          return true;
+        });
+        onServerThread(reset);
+        try {
+          return reset.get(5, java.util.concurrent.TimeUnit.SECONDS)
+              ? ok("Password reset for " + user.username)
+              : error("Account changed during reset");
+        } catch (InterruptedException | java.util.concurrent.TimeoutException
+            | java.util.concurrent.ExecutionException failure) {
+          reset.cancel(false);
+          if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+          return error("Unable to confirm password reset. Check the server before retrying.");
+        }
       }
       case "link" -> {
         // Direct-ID link path (uuid required). Link-code completion is handled before the uuid
@@ -1180,7 +1192,7 @@ public final class WebPanel {
       }
       async function act(uuid, action) {
         if (action === 'delete' && !confirm('Permanently delete account and all credentials?')) return;
-        const r = await api('/api/action', { method: 'POST', body: JSON.stringify({ action, uuid }) });
+        const r = await api('/api/action', { method: 'POST', body: JSON.stringify({ action, uuid, confirm: action === 'delete' }) });
         toast(r.message || r.error || 'Operation completed');
         refresh();
       }

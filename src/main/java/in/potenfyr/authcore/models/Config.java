@@ -175,6 +175,14 @@ public class Config {
   @ConfigSerializable
   public static class AdminCommands {
 
+    public CommandPermissions invite =
+        new CommandPermissions() {
+          {
+            luckPermsNode = "authcore.admin.invite";
+            permissionsLevel = 3;
+          }
+        };
+
     @Comment(
         """
                 Permissions for /authcore reload.
@@ -454,6 +462,9 @@ public class Config {
     @ConfigSerializable
     public static class Authentication {
 
+      @Comment("Require /authcore invite <player> before a new password registration.")
+      public boolean invitationOnly = false;
+
       @Comment(
           """
                     Maximum failed login attempts before the player is kicked.
@@ -496,6 +507,9 @@ public class Config {
                     • Default: true""")
       public boolean allowBedrockPlayers = true;
 
+      @Comment("Trust unlinked Floodgate sessions with matching XUID and dot prefix. Reserves dot-prefixed names. Existing passwords remain required.")
+      public boolean floodgateAutoLogin = false;
+
       @Comment(
           """
                     Allow Unique Usernames only into the Server
@@ -509,8 +523,7 @@ public class Config {
                       - On online-mode servers the server's own session verification is used.
                       - On offline-mode servers AuthCore runs the vanilla encryption handshake during
                         login and verifies the session with the server's own Mojang session service -
-                        no external API calls, no name lookups; failures fall back to offline
-                        registration/login (players are never blocked or kicked).
+                        protected names stay reserved if verification fails.
                     • Premium auto-login players are NEVER given an auto-generated password - their
                       stored password stays null. If they later switch to offline mode they are
                       asked to register a password.
@@ -575,6 +588,15 @@ public class Config {
                       verification).
                     • Default: true""")
       public boolean allowOfflinePlayers = true;
+
+      @Comment("Explicitly allow offline UUID logins on online-mode=true servers. Requires allow-offline-players and a supported login hook.")
+      public boolean onlineModeHybrid = false;
+
+      @Comment("Check new offline Java names with Minecraft Services. Deny registration during lookup outages.")
+      public boolean reservePremiumNames = false;
+
+      @Comment("Register /l and /reg when free. Requires a command dispatcher rebuild or restart.")
+      public boolean shortAliases = false;
 
       @Comment(
           """
@@ -906,6 +928,9 @@ public class Config {
                 Maximum custom-payload packets per second (unknown channels included).
                 0 = disabled. Default: 15""")
     public int payloadRatePerSec = 15;
+
+    @Comment("Exact play-channel IDs to block during limbo. Leave negotiation and companion channels enabled.")
+    public java.util.List<String> blockedLobbyChannels = new java.util.ArrayList<>();
 
     @Comment(
         """
@@ -1276,6 +1301,19 @@ public class Config {
     @Comment("Accounts registered from one IP within the window before the alert. Default: 3")
     public int maxAccountsPerIp = 3;
 
+    @Comment("Simultaneous connections per IP including limbo. Zero disables the cap.")
+    public int maxConcurrentSessionsPerIp = 0;
+
+    @Comment("Record registration addresses for new accounts and cap registrations per address. Zero disables recording and the cap.")
+    public int maxPersistentAccountsPerIp = 0;
+
+    @Comment("Enforce concurrent and persistent caps. False only reports excess use.")
+    public boolean blockExcess = true;
+
+    public boolean notifyAdmins = true;
+    public boolean exemptVerified = false;
+    public java.util.List<String> exemptIps = new java.util.ArrayList<>();
+
     @Comment("Window (minutes). Default: 30")
     public int windowMin = 30;
 
@@ -1403,6 +1441,12 @@ public class Config {
                 • Set to "" to disable.
                 • Default: "security.log\"""")
     public String logFile = "security.log";
+
+    @Comment("Record successful registrations in the security log.")
+    public boolean auditRegistration = true;
+
+    @Comment("Record successful password logins in the security log. Failed attempts are always audited.")
+    public boolean auditLogin = true;
 
     @Comment(
         """
@@ -2087,6 +2131,9 @@ public class Config {
                 • Reduces visual clutter in spawn areas.
                 • Default: true""")
     public boolean invisibleUnauthorized = true;
+
+    @Comment("Use Drex Vanish while in limbo. Players who were already hidden stay hidden.")
+    public boolean vanishInLobby = false;
 
     @Comment(
         """

@@ -396,7 +396,7 @@ run_one() { # <mc>|<range>|<loader>|<javaMajor>|<pin>|<jarPath>  <index>
     -v "$(dockerpath "$staged")":/server/mods/authcore.jar:ro \
     "${cacheargs[@]}" \
     -e "MC_VERSION=$mc" -e "LOADER=$loader" -e "LOADER_PIN=$pin" \
-    -e "EXPECTED_VERSION=$version" \
+    -e "AUTHCORE_HYBRID=${AUTHCORE_HYBRID:-false}" -e "ONLINE_MODE=${AUTHCORE_ONLINE_MODE:-false}" -e "EXPECTED_VERSION=$version" \
     -e "FUNCTIONAL=${AUTHCORE_FUNCTIONAL:-1}" \
     -e "TEST_TIMEOUT=$TIMEOUT" -e "JVM_ARGS=$XMX" \
     -e "SERVER_PORT=$((25565 + idx))" \

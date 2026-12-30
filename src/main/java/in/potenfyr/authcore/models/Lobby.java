@@ -87,6 +87,14 @@ public class Lobby {
   /** Task handle for the scheduled session expiration/kick. */
   private int lobbyTimeoutTask;
 
+  private boolean temporaryVanish;
+
+  private void restoreVanish(ServerPlayer player) {
+    if (!temporaryVanish) return;
+    temporaryVanish = false;
+    in.potenfyr.authcore.integration.ModIntegrations.setVanish(player, false);
+  }
+
   /** Task handle for periodic login/registration reminders. */
   private int lobbyIntervalTask;
 
@@ -515,10 +523,7 @@ public class Lobby {
           false,
           "Deferred limbo lock for {} - player entity not resolvable yet.",
           user.username);
-      // Retry on the next tick. An online, unauthenticated player must NEVER be left outside the
-      // limbo: isAuthenticated reads true for any ACTIVE player that is not in the lobby map, so
-      // every guard would silently skip and the player could roam unauthenticated. If the entity
-      // never becomes resolvable, kick the session instead of leaving it unrestricted.
+      // Retry on the next tick. Kick if the connection still has no resolvable player.
       TaskScheduler.getInstance()
           .setTimeout(
               () -> {
@@ -577,6 +582,10 @@ public class Lobby {
     }
 
     try {
+      if (AuthCoreServer.config.lobby.vanishInLobby
+          && !in.potenfyr.authcore.integration.ModIntegrations.vanished(player))
+        temporaryVanish = in.potenfyr.authcore.integration.ModIntegrations.setVanish(player, true);
+      user.transition(User.SessionState.LIMBO);
       lockSession(player, user);
       // The client got its command tree before the limbo existed: re-send it so /register or
       // /login show up (and every gameplay command the limbo blocks disappears).
@@ -585,6 +594,7 @@ public class Lobby {
       // FAIL CLOSED: release the reservation, stop the armed tasks and kick. An unauthenticated
       // player must never stay online outside the limbo (that was the bypass window).
       Lobby.users.remove(this.user.username, this);
+      restoreVanish(player);
       this.cancel();
       AuthCoreServer.LOGGER.error(
           false,
@@ -1122,6 +1132,7 @@ public class Lobby {
       return;
     }
     Lobby.users.remove(this.user.username, this);
+    restoreVanish(player);
 
     AuthCoreServer.LOGGER.debug(
         false,

@@ -18,7 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
  * <ul>
  *   <li><b>visibility</b> ({@code can*}, the Brigadier {@code requires()}): a regular player is
  *       offered a command only while its rule passes. <b>Admins</b> (console, vanilla OP level 2+,
- *       or any AuthCore admin permission) always see every AuthCore command they hold the
+ *       or any AuthCore admin permission) see every AuthCore command after login if they hold the
  *       permission for;
  *   <li><b>execution</b> ({@link #guard}, wrapped around every AuthCore executor by {@link
  *       CommandTree#guardExecution}): whoever can see a command but runs it in the wrong state gets
@@ -55,7 +55,8 @@ public final class CommandVisibility {
 
   static User user(ServerPlayer player) {
     if (player == null) return null;
-    return User.getUser(player.getName().getString(), player.getUUID());
+    User user = User.getUser(player);
+    return user != null && user.player.get() == player ? user : null;
   }
 
   private static Messages msg() {
@@ -127,7 +128,7 @@ public final class CommandVisibility {
     ServerPlayer p = player(source);
     if (p == null) return consoleFeatureOk(rule) ? null : 0;
     User u = user(p);
-    if (u == null) return null; // executors report a missing user themselves
+    if (u == null) return 0; // stale or not yet attached to this connection
     Denial denial = rule.check(p, u);
     if (denial == null) return null;
     AuthCoreServer.LOGGER.toUser(1, p.connection, denial.message, denial.args);

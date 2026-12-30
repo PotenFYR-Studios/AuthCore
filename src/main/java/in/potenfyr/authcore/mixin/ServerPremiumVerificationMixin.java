@@ -45,6 +45,67 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @SuppressWarnings({"mapping", "unresolvable-target"})
 abstract class ServerPremiumVerificationMixin {
 
+  /*? if >= 26.4 {*/
+  /*@org.spongepowered.asm.mixin.Shadow private com.mojang.authlib.GameProfile resolvedUserProfile;
+  @org.spongepowered.asm.mixin.Shadow @org.spongepowered.asm.mixin.Final
+  private net.minecraft.network.Connection connection;
+  @org.spongepowered.asm.mixin.Shadow @org.spongepowered.asm.mixin.Final
+  private net.minecraft.server.MinecraftServer server;
+  @org.spongepowered.asm.mixin.Unique private com.mojang.authlib.GameProfile authCore$verified;
+  @org.spongepowered.asm.mixin.Unique private ServerboundHelloPacket authCore$challenge;
+  @org.spongepowered.asm.mixin.Unique private in.potenfyr.authcore.security.PremiumIdentity.Plan authCore$plan;
+
+  // Use the complete vanilla exchange, including its session check and failure handling.
+  @org.spongepowered.asm.mixin.injection.Redirect(
+      method = "handleHello", require = 1,
+      at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;usesAuthentication()Z"))
+  private boolean authCore$selectVerification(
+      net.minecraft.server.MinecraftServer host, ServerboundHelloPacket hello) {
+    if (host.usesAuthentication()) {
+      var config = AuthCoreServer.config;
+      return config == null || !config.session.authentication.onlineModeHybrid
+          || !config.session.authentication.allowOfflinePlayers || config.session.proxySupport.enabled
+          || !in.potenfyr.authcore.compat.Compat.isOfflineUuid(hello.name(), hello.profileId());
+    }
+    if (host.isSingleplayer() || !AuthCoreServer.isPremiumVerificationEnabled()
+        || in.potenfyr.authcore.compat.Compat.isOfflineUuid(hello.name(), hello.profileId()))
+      return false;
+    authCore$challenge = hello;
+    return true;
+  }
+
+  // Dedicated servers only reach this callback after the session service succeeds.
+  @Inject(method = "applyConnectionEncryption", at = @At("HEAD"), cancellable = true, require = 1)
+  private void authCore$sessionVerified(com.mojang.authlib.GameProfile verified,
+      net.minecraft.util.crypto.SessionKeys keys, CallbackInfo ci) {
+    ServerboundHelloPacket hello = authCore$challenge;
+    if (hello == null) return;
+    if (!hello.profileId().equals(verified.id()) || !hello.name().equalsIgnoreCase(verified.name())) {
+      ((ServerLoginPacketListenerImpl) (Object) this).disconnect(
+          net.minecraft.network.chat.Component.translatable("multiplayer.disconnect.unverified_username"));
+      ci.cancel();
+      return;
+    }
+    authCore$verified = verified;
+    UUID offline = in.potenfyr.authcore.compat.Compat.offlineUuid(hello.name());
+    authCore$plan = in.potenfyr.authcore.security.PremiumIdentity.plan(hello, hello.name(), offline, verified);
+  }
+
+  // The login tick owns player data. Resolve the UUID before vanilla checks bans and duplicates.
+  @org.spongepowered.asm.mixin.injection.ModifyVariable(
+      method = "verifyLoginAndFinishConnectionSetup", at = @At("HEAD"), argsOnly = true, require = 1)
+  private com.mojang.authlib.GameProfile authCore$chooseProfile(com.mojang.authlib.GameProfile profile) {
+    ServerboundHelloPacket hello = authCore$challenge;
+    if (hello == null || profile != authCore$verified) return profile;
+    authCore$challenge = null;
+    resolvedUserProfile = in.potenfyr.authcore.security.PremiumIdentity.verifiedJoinProfile(
+        server, hello.name(), authCore$plan);
+    AuthCoreServer.markPremiumVerified(resolvedUserProfile.id(), connection);
+    in.potenfyr.authcore.security.SecurityLog.log("PREMIUM_VERIFIED",
+        hello.name() + " verified via server session authentication");
+    return resolvedUserProfile;
+  }
+  *//*?} else {*/
   /** Handlers currently waiting for the client's key packet: handler â†’ original hello. */
   private static final Map<Object, Object> PENDING = new ConcurrentHashMap<>();
 
@@ -394,4 +455,5 @@ abstract class ServerPremiumVerificationMixin {
     }
     return null;
   }
+  /*?}*/
 }

@@ -32,14 +32,14 @@ public class Discord {
   public static void load(CommandDispatcher<CommandSourceStack> dispatcher) {
     var root = dispatcher.register(
         literal("discord")
-            .requires(CommandVisibility::canUseDiscord)
+            .requires(CommandTree.require(CommandVisibility::canUseDiscord))
             .then(
                 literal("link")
-                    .requires(CommandVisibility::canDiscordLink)
+                    .requires(CommandTree.require(CommandVisibility::canDiscordLink))
                     .executes(ctx -> linkCommand(ctx.getSource())))
             .then(
                 literal("unlink")
-                    .requires(CommandVisibility::canDiscordUnlink)
+                    .requires(CommandTree.require(CommandVisibility::canDiscordUnlink))
                     .executes(ctx -> unlinkCommand(ctx.getSource()))));
     CommandTree.guardChild(root, "link", CommandVisibility.DISCORD_LINK);
     CommandTree.guardChild(root, "unlink", CommandVisibility.DISCORD_UNLINK);

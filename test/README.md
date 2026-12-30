@@ -7,14 +7,30 @@ toolchain (or from a local JDK if you have one):
 
 Compiles `test/security-src` against the EXACT classpath of a built variant
 (exported by the Gradle task `exportSecurityTestLibs`) and runs the security +
-migration assertions on the host JVM.
+migration assertions on the host JVM. With `--migration`, the suite also checks PlayerEntryV1 fixtures, password rollback and session revocation, SQLite snapshots and LuckPerms permission previews.
 
 ```bash
 test/build.sh                          # build all variants (docker, temurin)
-test/run-security-tests.sh --migration # compile + run against newest built classes
+bash test/run-security-tests.sh 26.3-fabric --migration # JDK 25, Git Bash on Windows
 ```
 
-Coverage (334 checks): password hashing (all algorithms plus legacy/AuthMe import
+The runner defaults to 1.21.11-fabric. It runs Gradle compileJava and exports the selected variant dependencies into its own directory before compiling tests. Set JAVA_HOME to the matching JDK. No manual provided-JAR bootstrap is needed.
+
+To test the packaged jar, set `AUTHCORE_TEST_JAR=dist/authcore-26.1-26.3-fabric-1.0.3.jar` before the Git Bash command. To exercise vanilla online startup, run `AUTHCORE_ONLINE_MODE=true bash test/docker/run-tests.sh --groups 26.1-26.3`. The default is offline. Add `--all` to cover every verification version in that group. Select `--groups 26.4.1` separately for experimental builds.
+
+For 26.4.1, build the three dedicated jars with the command in [the README](../README.md#experimental-minecraft-2641). Run these three cases in an isolated Docker environment.
+
+```bash
+bash test/docker/run-tests.sh --groups 26.4.1
+AUTHCORE_ONLINE_MODE=true bash test/docker/run-tests.sh --groups 26.4.1
+AUTHCORE_ONLINE_MODE=true AUTHCORE_HYBRID=true bash test/docker/run-tests.sh --groups 26.4.1
+```
+
+The harness waits for the maintenance cycle, then sends two synthetic login hellos over loopback. It checks that a premium claim always receives a challenge, and that the whitelisted offline identity receives a challenge only under strict online policy. The clients disconnect before session verification or gameplay. The hybrid case requires `AUTHCORE_HYBRID=true` with `AUTHCORE_ONLINE_MODE=true`. Before the in-server simulation, the harness waits for the tagged zombie and cow to be visible to the entity selector.
+
+The migration CI job creates disposable MySQL 8.4 and PostgreSQL 16 services. See `RemoteMigrationTest.java` for the schema, read-only account, denied update, rollback, retry and replay assertions. Never run the fixture setup with production credentials.
+
+Coverage includes password hashing (all algorithms plus legacy/AuthMe import
 fallbacks), password generation, email recovery anti-abuse (account-bound codes), rate limiter (bucket isolation, sliding window, IPv6 /64), proxy
 IP-forwarding spoof guard, trusted-proxy source + IPv4/IPv6 CIDR validation, ip-rules parsing, Velocity modern
 forwarding (HMAC), proxy auth gate (fail-closed), proxy config parsing strictness,
@@ -120,7 +136,6 @@ names with the pre-1.20.2 login flow (1.19-1.20.1), SRG names with the reworked 
 (1.20.2-1.20.4), and Mojang names from 1.20.6 on. The 1.20.6-1.21 jar is additionally verified
 on 1.21.5 and 1.21.11 because Forge replaced its event bus in between (1.21.6).
 
-The matrix runs **31 (version, loader) combinations**. Two SKIPs are genuine platform limits,
-not harness gaps, both confirmed on real servers: Forge 1.16.5 cannot start on Java 17 at all
+The range matrix runs **31 version and loader combinations**. The three dedicated 26.4.1 targets bring the total to 34. Two legacy combinations are excluded. Forge 1.16.5 cannot start on Java 17 at all
 (a pristine server without any mod dies in ModLauncher), and Forge 1.17.1 has no jar-in-jar
 support, so the bundled libraries cannot load - use the Fabric jar on 1.16 / 1.17.

@@ -284,7 +284,20 @@ public final class AuthIntelligence {
 
   // ------------------------------------------------------------------ register
 
-  /** Called on a successful registration. Detects mass registration (bot farms). */
+  public static boolean exemptAddress(String ip, boolean verified) {
+    var farm = AuthCoreServer.config.session.authIntelligence.registrationFarm;
+    if (verified && farm.exemptVerified) return true;
+    for (String rule : farm.exemptIps)
+      if (rule != null && IpRules.isValidRuleValue(rule) && IpRules.ruleMatches(rule, ip)) return true;
+    return false;
+  }
+
+  public static boolean blockExcess(String event) {
+    var farm = AuthCoreServer.config.session.authIntelligence.registrationFarm;
+    if (farm.notifyAdmins) alert(event, "Configured per-address limit reached.");
+    return farm.blockExcess;
+  }
+
   public static void recordRegistration(String username, String ip) {
     Config.Session.AuthIntelligenceConfig cfg = config();
     if (cfg == null || ip == null || ip.isBlank()) return;

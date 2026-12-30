@@ -57,7 +57,7 @@ public class Database {
    *
    * @return true if connection is successful, false otherwise
    */
-  public static synchronized boolean connect() {
+  public static boolean connect() {
     // Never swap the connection while another thread is mid-query.
     synchronized (DB_MONITOR) {
       return connectLocked();
@@ -385,6 +385,7 @@ public class Database {
       expected.put("authSecret", "TEXT");
       expected.put("mode", "TEXT");
       expected.put("ipAddress", "TEXT");
+      expected.put("registrationAddress", "VARCHAR(32)");
       expected.put("passwordEncryption", "TEXT");
       expected.put("userCreatedMs", "BIGINT");
       expected.put("registeredMs", "BIGINT");
@@ -548,26 +549,6 @@ public class Database {
               + "] Failed to load registered names: {}",
           e.getLocalizedMessage());
       return REGISTERED_NAMES;
-    }
-  }
-
-  /**
-   * Auto-migration: clears the premium ("online-mode") flag from every account. Used once per
-   * boot when the server is detected to run in offline-mode - on such servers no account can
-   * be premium (the server authenticates nobody), so stale flags from earlier builds must not
-   * keep bypassing registration. Genuinely online-mode accounts are re-flagged automatically when
-   * the server runs online-mode again.
-   *
-   * @return the number of accounts downgraded
-   */
-  public static int downgradePremiumAccounts() {
-    if (!connect()) return 0;
-    try (Statement stmt = connection.createStatement()) {
-      return stmt.executeUpdate("UPDATE USERS SET mode = 'offline-mode' WHERE mode = 'online-mode'");
-    } catch (SQLException err) {
-      AuthCoreServer.LOGGER.debug(
-          false, "Online-mode flag auto-migration failed (best-effort):", err);
-      return 0;
     }
   }
 }

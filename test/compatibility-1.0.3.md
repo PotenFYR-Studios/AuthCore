@@ -49,5 +49,5 @@ that dismissing help never unlocks the lobby or restarts the timeout.
 
 Gradle reported remapping warnings for performCommand, handleNetherPortal and
 method_18379. Verify command and portal mixin application during server startup.
-26.4.1 remains experimental and requires its dedicated jars. Offline premium
-auto-login is unavailable on that protocol.
+26.4.1 remains experimental and requires its dedicated jars. The local staging
+build uses vanilla session authentication for premium claims.

@@ -8,7 +8,8 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import in.potenfyr.authcore.integration.ModIntegrations;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import in.potenfyr.authcore.AuthCoreServer;
 import in.potenfyr.authcore.models.Messages;
 import in.potenfyr.authcore.models.User;
@@ -24,7 +25,7 @@ import in.potenfyr.authcore.network.McApiManager;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
 
-import static net.minecraft.commands.Commands.argument;
+import static in.potenfyr.authcore.command.CommandTree.argument;
 import static net.minecraft.commands.Commands.literal;
 
 
@@ -48,26 +49,30 @@ public class Admin {
    * @param dispatcher the Brigadier command dispatcher provided by the Minecraft server
    */
   public static void load(CommandDispatcher<CommandSourceStack> dispatcher) {
+    // A live datapack predicate avoids leaving a trusted tag in saved player data.
+    dispatcher.register(literal("authcore-authenticated").executes(ctx ->
+        in.potenfyr.authcore.api.AuthCoreApi.isAuthenticated(
+            McApiManager.PermissionUtil.resolvePlayer(ctx)) ? 1 : 0));
     // Pruned after building: intermediate literals whose permission sits on a deeper argument are
     // only offered when the source can actually reach something below them.
     var root = dispatcher.register(
         literal("authcore")
-            .requires(CommandVisibility::canUseAdmin)
+            .requires(CommandTree.require(CommandVisibility::canUseAdmin))
             .then(
                 literal("reload")
-                    .requires(
+                    .requires(CommandTree.require(
                         ctx ->
                             McApiManager.PermissionUtil.hasForSource(                                ctx,
                                 AuthCoreServer.config.commands.admin.reload.luckPermsNode,
-                                AuthCoreServer.config.commands.admin.reload.permissionsLevel))
+                                AuthCoreServer.config.commands.admin.reload.permissionsLevel)))
                     .executes(ctx -> reloadCommand(ctx.getSource())))
             .then(
                 literal("simulate")
-                    .requires(CommandVisibility::canSimulate)
+                    .requires(CommandTree.require(CommandVisibility::canSimulate))
                     .executes(ctx -> simulateCommand(ctx.getSource())))
             .then(
                 literal("map-image")
-                    .requires(CommandVisibility::canMapImage)
+                    .requires(CommandTree.require(CommandVisibility::canMapImage))
                     .then(
                         literal("show")
                             .then(
@@ -123,61 +128,17 @@ public class Admin {
                                                             ctx, "code")))))))
             .then(
                 literal("list")
-                    .then(
-                        literal("players")
-                            .requires(
-                                ctx ->
-                                    McApiManager.PermissionUtil.hasForSource(                                        ctx,
-                                        AuthCoreServer.config
-                                            .commands
-                                            .admin
-                                            .listPlayers
-                                            .luckPermsNode,
-                                        AuthCoreServer.config
-                                            .commands
-                                            .admin
-                                            .listPlayers
-                                            .permissionsLevel))
-                            .executes(ctx -> listPlayersCommand(ctx.getSource())))
-                    .then(
-                        literal("online-players")
-                            .requires(
-                                ctx ->
-                                    McApiManager.PermissionUtil.hasForSource(                                        ctx,
-                                        AuthCoreServer.config
-                                            .commands
-                                            .admin
-                                            .listOnlineModePlayers
-                                            .luckPermsNode,
-                                        AuthCoreServer.config
-                                            .commands
-                                            .admin
-                                            .listOnlineModePlayers
-                                            .permissionsLevel))
-                            .executes(ctx -> listOnlineModePlayersCommand(ctx.getSource())))
-                    .then(
-                        literal("offline-players")
-                            .requires(
-                                ctx ->
-                                    McApiManager.PermissionUtil.hasForSource(                                        ctx,
-                                        AuthCoreServer.config
-                                            .commands
-                                            .admin
-                                            .listOfflineModePlayers
-                                            .luckPermsNode,
-                                        AuthCoreServer.config
-                                            .commands
-                                            .admin
-                                            .listOfflineModePlayers
-                                            .permissionsLevel))
-                            .executes(ctx -> listOfflineModePlayersCommand(ctx.getSource()))))
+                    .then(listCommand("players", a -> a.listPlayers))
+                    .then(listCommand("sessions", a -> a.listPlayers))
+                    .then(listCommand("online-players", a -> a.listOnlineModePlayers))
+                    .then(listCommand("offline-players", a -> a.listOfflineModePlayers)))
             .then(
                 literal("delete")
                     .then(
                         literal("player")
                             .then(
                                 argument("player", EntityArgument.player())
-                                    .requires(
+                                    .requires(CommandTree.require(
                                         ctx ->
                                             McApiManager.PermissionUtil.hasForSource(                                                ctx,
                                                 AuthCoreServer.config
@@ -189,17 +150,17 @@ public class Admin {
                                                     .commands
                                                     .admin
                                                     .deletePlayer
-                                                    .permissionsLevel))
-                                    .executes(
+                                                    .permissionsLevel)))
+                                    .then(literal("confirm").executes(
                                         ctx ->
                                             deletePlayerCommand(
                                                 ctx.getSource(),
-                                                EntityArgument.getPlayer(ctx, "player"))))))
+                                                EntityArgument.getPlayer(ctx, "player")))))))
             .then(
                 literal("destroy-session")
                     .then(
                         argument("player", EntityArgument.player())
-                            .requires(
+                            .requires(CommandTree.require(
                                 ctx ->
                                     McApiManager.PermissionUtil.hasForSource(                                        ctx,
                                         AuthCoreServer.config
@@ -211,7 +172,7 @@ public class Admin {
                                             .commands
                                             .admin
                                             .destroyPlayerSession
-                                            .permissionsLevel))
+                                            .permissionsLevel)))
                             .executes(
                                 ctx ->
                                     destroyUserSessionCommand(
@@ -219,7 +180,7 @@ public class Admin {
                                         EntityArgument.getPlayer(ctx, "player")))))
             .then(
                 literal("network-ban")
-                    .requires(CommandVisibility::canNetworkBan)
+                    .requires(CommandTree.require(CommandVisibility::canNetworkBan))
                     .then(
                         argument("name", StringArgumentType.word())
                             .executes(
@@ -240,7 +201,7 @@ public class Admin {
                                                     .getInteger(ctx, "minutes"))))))
             .then(
                 literal("network-unban")
-                    .requires(CommandVisibility::canNetworkBan)
+                    .requires(CommandTree.require(CommandVisibility::canNetworkBan))
                     .then(
                         argument("name", StringArgumentType.word())
                             .executes(
@@ -253,7 +214,7 @@ public class Admin {
                         argument("player", EntityArgument.player())
                             .then(
                                 argument("new-password", StringArgumentType.string())
-                                    .requires(
+                                    .requires(CommandTree.require(
                                         ctx ->
                                             McApiManager.PermissionUtil.hasForSource(                                                ctx,
                                                 AuthCoreServer.config
@@ -265,7 +226,7 @@ public class Admin {
                                                     .commands
                                                     .admin
                                                     .setPlayerPassword
-                                                    .permissionsLevel))
+                                                    .permissionsLevel)))
                                     .executes(
                                         ctx ->
                                             setPlayerNewPasswordCommand(
@@ -277,7 +238,7 @@ public class Admin {
                 literal("whois")
                     .then(
                         argument("username", StringArgumentType.string())
-                            .requires(
+                            .requires(CommandTree.require(
                                 ctx ->
                                     McApiManager.PermissionUtil.hasForSource(                                        ctx,
                                         AuthCoreServer.config
@@ -289,7 +250,7 @@ public class Admin {
                                             .commands
                                             .admin
                                             .whoisUsername
-                                            .permissionsLevel))
+                                            .permissionsLevel)))
                             .executes(
                                 ctx ->
                                     WhoIsUserByUsernameCommand(
@@ -299,7 +260,7 @@ public class Admin {
                                         null)))
                     .then(
                         argument("uuid", UuidArgument.uuid())
-                            .requires(
+                            .requires(CommandTree.require(
                                 ctx ->
                                     McApiManager.PermissionUtil.hasForSource(                                        ctx,
                                         AuthCoreServer.config
@@ -311,7 +272,7 @@ public class Admin {
                                             .commands
                                             .admin
                                             .whoisUsername
-                                            .permissionsLevel))
+                                            .permissionsLevel)))
                             .executes(
                                 ctx ->
                                     WhoIsUserByUsernameCommand(
@@ -321,7 +282,7 @@ public class Admin {
                                         UuidArgument.getUuid(ctx, "uuid"))))
                     .then(
                         argument("player", EntityArgument.player())
-                            .requires(
+                            .requires(CommandTree.require(
                                 ctx ->
                                     McApiManager.PermissionUtil.hasForSource(                                        ctx,
                                         AuthCoreServer.config
@@ -333,7 +294,7 @@ public class Admin {
                                             .commands
                                             .admin
                                             .whoisUsername
-                                            .permissionsLevel))
+                                            .permissionsLevel)))
                             .executes(
                                 ctx ->
                                     WhoIsUserByUsernameCommand(
@@ -347,7 +308,7 @@ public class Admin {
                         literal("online")
                             .then(
                                 argument("player", EntityArgument.player())
-                                    .requires(
+                                    .requires(CommandTree.require(
                                         ctx ->
                                             McApiManager.PermissionUtil.hasForSource(                                                ctx,
                                                 AuthCoreServer.config
@@ -359,17 +320,17 @@ public class Admin {
                                                     .commands
                                                     .admin
                                                     .setOnlineModePlayer
-                                                    .permissionsLevel))
-                                    .executes(
+                                                    .permissionsLevel)))
+                                    .then(literal("confirm").executes(
                                         ctx ->
                                             setOnlineModePlayerCommand(
                                                 ctx.getSource(),
-                                                EntityArgument.getPlayer(ctx, "player")))))
+                                                EntityArgument.getPlayer(ctx, "player"))))))
                     .then(
                         literal("offline")
                             .then(
                                 argument("player", EntityArgument.player())
-                                    .requires(
+                                    .requires(CommandTree.require(
                                         ctx ->
                                             McApiManager.PermissionUtil.hasForSource(                                                        ctx,
                                                 AuthCoreServer.config
@@ -381,12 +342,12 @@ public class Admin {
                                                     .commands
                                                     .admin
                                                     .setOfflineModePlayer
-                                                    .permissionsLevel))
-                                    .executes(
+                                                    .permissionsLevel)))
+                                    .then(literal("confirm").executes(
                                         ctx ->
                                             setOfflineModePlayerCommand(
                                                 ctx.getSource(),
-                                                EntityArgument.getPlayer(ctx, "player"))))))
+                                                EntityArgument.getPlayer(ctx, "player")))))))
             .then(
                 literal("set-spawn")
                     .then(
@@ -397,7 +358,7 @@ public class Admin {
                                         argument("y-cord", DoubleArgumentType.doubleArg())
                                             .then(
                                                 argument("z-cord", DoubleArgumentType.doubleArg())
-                                                    .requires(
+                                                    .requires(CommandTree.require(
                                                         ctx ->
                                                             McApiManager.PermissionUtil.hasForSource(                                                                ctx,
                                                                 AuthCoreServer.config
@@ -409,7 +370,7 @@ public class Admin {
                                                                     .commands
                                                                     .admin
                                                                     .setSpawnLocation
-                                                                    .permissionsLevel))
+                                                                    .permissionsLevel)))
                                                      .executes(
                                                          ctx ->
                                                              SetLimboSpawnLocationCommand(
@@ -422,21 +383,21 @@ public class Admin {
                                                                       ctx, "z-cord"))))))))
             .then(
                 literal("backup")
-                    .requires(
+                    .requires(CommandTree.require(
                         ctx ->
                             McApiManager.PermissionUtil.hasForSource(
                                 ctx,
                                 AuthCoreServer.config.commands.admin.reload.luckPermsNode,
-                                AuthCoreServer.config.commands.admin.reload.permissionsLevel))
+                                AuthCoreServer.config.commands.admin.reload.permissionsLevel)))
                     .executes(ctx -> backupDatabaseCommand(ctx.getSource())))
             .then(
                 literal("export")
-                    .requires(
+                    .requires(CommandTree.require(
                         ctx ->
                             McApiManager.PermissionUtil.hasForSource(
                                 ctx,
                                 AuthCoreServer.config.commands.admin.reload.luckPermsNode,
-                                AuthCoreServer.config.commands.admin.reload.permissionsLevel))
+                                AuthCoreServer.config.commands.admin.reload.permissionsLevel)))
                     .executes(ctx -> exportUsersCommand(ctx.getSource())))
             .then(
                 literal("resetpw")
@@ -444,12 +405,12 @@ public class Admin {
                         argument("player", EntityArgument.player())
                             .then(
                                 argument("new-password", StringArgumentType.string())
-                                    .requires(
+                                    .requires(CommandTree.require(
                                         ctx ->
                                             McApiManager.PermissionUtil.hasForSource(
                                                 ctx,
                                                 AuthCoreServer.config.commands.admin.setPlayerPassword.luckPermsNode,
-                                                AuthCoreServer.config.commands.admin.setPlayerPassword.permissionsLevel))
+                                                AuthCoreServer.config.commands.admin.setPlayerPassword.permissionsLevel)))
                                     .executes(
                                         ctx ->
                                             setPlayerNewPasswordCommand(
@@ -459,12 +420,12 @@ public class Admin {
                                                     ctx, "new-password"))))))
             .then(
                 literal("maintenance")
-                    .requires(
+                    .requires(CommandTree.require(
                         ctx ->
                             McApiManager.PermissionUtil.hasForSource(
                                 ctx,
                                 AuthCoreServer.config.commands.admin.reload.luckPermsNode,
-                                AuthCoreServer.config.commands.admin.reload.permissionsLevel))
+                                AuthCoreServer.config.commands.admin.reload.permissionsLevel)))
                     .then(
                         literal("on")
                             .executes(ctx -> maintenanceCommand(ctx.getSource(), true)))
@@ -472,33 +433,52 @@ public class Admin {
                         literal("off")
                             .executes(ctx -> maintenanceCommand(ctx.getSource(), false))))
             .then(
+                literal("invite")
+                    .requires(CommandTree.require(ctx -> McApiManager.PermissionUtil.hasForSource(ctx,
+                        AuthCoreServer.config.commands.admin.invite.luckPermsNode,
+                        AuthCoreServer.config.commands.admin.invite.permissionsLevel)))
+                    .then(argument("player", EntityArgument.player())
+                        .executes(ctx -> {
+                          ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                          User user = User.users.get(target.getUUID());
+                          ServerPlayer actor = in.potenfyr.authcore.compat.Compat.sourcePlayer(ctx.getSource());
+                          if (user == null || !user.invite(target))
+                            return sendTemplate(actor, AuthCoreServer.messages.promptUserInvalidCredentials, 0);
+                          in.potenfyr.authcore.security.SecurityLog.log("INVITE", user.username);
+                          AuthCoreServer.LOGGER.toUser(1, target.connection, AuthCoreServer.messages.promptInvitationIssued);
+                          return sendTemplate(actor, AuthCoreServer.messages.promptInvitationIssued, 1);
+                        })))
+            .then(
                 literal("validate")
-                    .requires(
+                    .requires(CommandTree.require(
                         ctx ->
                             McApiManager.PermissionUtil.hasForSource(
                                 ctx,
                                 AuthCoreServer.config.commands.admin.reload.luckPermsNode,
-                                AuthCoreServer.config.commands.admin.reload.permissionsLevel))
-                    .executes(ctx -> validateConfigCommand(ctx.getSource())))
+                                AuthCoreServer.config.commands.admin.reload.permissionsLevel)))
+                    .executes(ctx -> validateConfigCommand(ctx.getSource(), "current"))
+                    .then(literal("premium").executes(ctx -> validateConfigCommand(ctx.getSource(), "premium")))
+                    .then(literal("hybrid").executes(ctx -> validateConfigCommand(ctx.getSource(), "hybrid")))
+                    .then(literal("proxy").executes(ctx -> validateConfigCommand(ctx.getSource(), "proxy"))))
             .then(
                 literal("compat")
-                    .requires(
+                    .requires(CommandTree.require(
                         ctx ->
                             McApiManager.PermissionUtil.hasForSource(
                                 ctx,
                                 AuthCoreServer.config.commands.admin.reload.luckPermsNode,
-                                AuthCoreServer.config.commands.admin.reload.permissionsLevel))
+                                AuthCoreServer.config.commands.admin.reload.permissionsLevel)))
                     .executes(ctx -> compatReportCommand(ctx.getSource())))
             .then(
                 literal("history")
                     .then(
                         argument("player", EntityArgument.player())
-                            .requires(
+                            .requires(CommandTree.require(
                                 ctx ->
                                     McApiManager.PermissionUtil.hasForSource(
                                         ctx,
                                         AuthCoreServer.config.commands.admin.whoisUsername.luckPermsNode,
-                                        AuthCoreServer.config.commands.admin.whoisUsername.permissionsLevel))
+                                        AuthCoreServer.config.commands.admin.whoisUsername.permissionsLevel)))
                              .executes(
                                  ctx ->
                                      loginHistoryCommand(
@@ -506,12 +486,12 @@ public class Admin {
                                          EntityArgument.getPlayer(ctx, "player")))))
             .then(
                 literal("import")
-                    .requires(
+                    .requires(CommandTree.require(
                         ctx ->
                             McApiManager.PermissionUtil.hasForSource(
                                 ctx,
                                 AuthCoreServer.config.commands.admin.reload.luckPermsNode,
-                                AuthCoreServer.config.commands.admin.reload.permissionsLevel))
+                                AuthCoreServer.config.commands.admin.reload.permissionsLevel)))
                     .then(
                         literal("authme")
                             .then(
@@ -522,8 +502,8 @@ public class Admin {
                                                 ctx.getSource(),
                                                 StringArgumentType.getString(
                                                     ctx, "database-file")))))));
-    // A PLAYER must be logged in to run any admin command (admins see the tree in every state);
-    // feature subcommands additionally explain when their feature is off.
+    // A player must be logged in to run any admin command.
+    // Feature subcommands additionally explain when their feature is off.
     CommandTree.guardExecution(root, CommandVisibility.LOGGED_IN);
     CommandTree.guardChild(root, "map-image", CommandVisibility.MAP_IMAGE);
     CommandTree.guardChild(root, "network-ban", CommandVisibility.NETWORK_BAN);
@@ -577,6 +557,8 @@ public class Admin {
     try {
       ServerPlayer player = in.potenfyr.authcore.compat.Compat.sourcePlayer(source);
 
+      if (!ModIntegrations.visibleTo(target, player))
+        return sendTemplate(player, AuthCoreServer.messages.promptAdminUserNotFound, 0, target.getName().getString());
       UUID uuid = target.getUUID();
       User user = User.getUser(target.getName().getString(), uuid);
 
@@ -691,7 +673,7 @@ public class Admin {
    * @param source the command source
    * @return 1 on success, 0 on failure
    */
-  private static int validateConfigCommand(CommandSourceStack source) {
+  private static int validateConfigCommand(CommandSourceStack source, String target) {
     try {
       StringBuilder report = new StringBuilder("AuthCore configuration validation:\n");
       int issues = 0;
@@ -760,11 +742,57 @@ public class Admin {
         AuthCoreServer.detectServerOnlineMode(in.potenfyr.authcore.compat.Compat.serverUsesAuthentication(srcServer));
       }
 
-      if (AuthCoreServer.isServerOnline())
-        report.append("  [INFO] server-mode: online (detected from server.properties)\n");
-      else
-        report.append("  [INFO] server-mode: offline (detected from server.properties)\n");
-
+      var session = AuthCoreServer.config.session;
+      var auth = session.authentication;
+      boolean online = AuthCoreServer.isServerOnline();
+      boolean proxy = session.proxySupport.enabled;
+      boolean hybrid = online && auth.onlineModeHybrid && auth.allowOfflinePlayers && !proxy;
+      boolean handshake = AuthCoreServer.isPremiumVerificationEnabled() && !AuthCoreServer.premiumHandshakeUnavailable;
+      if (!AuthCoreServer.isServerDetected()) {
+        report.append("  [ERROR] Cannot determine online-mode. Check the running server.\n");
+        issues++;
+      } else {
+        report.append("  online-mode=").append(online).append(", policy=")
+            .append(proxy ? "proxy" : hybrid ? "online hybrid" : online ? "vanilla" :
+                !auth.allowOfflinePlayers ? "verified only" : handshake ? "direct hybrid" : "password only")
+            .append(", premium-auto-login=").append(auth.premiumAutoLogin)
+            .append(", reserve-premium-names=").append(auth.reservePremiumNames).append('\n');
+        report.append("  UUIDs: ").append(proxy ? "check proxy forwarding" :
+            online || (handshake && auth.premiumRealUuid) ? "verified Mojang IDs, offline IDs for password players" :
+            "offline IDs, including verified players").append('\n');
+      }
+      if (proxy && session.proxySupport.trustedProxies.isEmpty()) {
+        report.append("  [ERROR] No trusted proxies configured. Forwarded IPs rejected.\n");
+        issues++;
+      }
+      if (!online && !handshake && (!auth.allowOfflinePlayers || auth.premiumRealUuid)) {
+        report.append("  [ERROR] No direct session verification. Check proxy, runtime and premium-auto-login.\n");
+        issues++;
+      }
+      if (!online && handshake && auth.premiumRealUuid)
+        report.append("  [WARN] UUID migration can move vanilla saves. Back up worlds and check mod data separately.\n");
+      report.append("  Storage: ").append(AuthCoreServer.config.database.postgres.enabled ? "PostgreSQL" :
+          AuthCoreServer.config.database.mysql.enabled ? "MySQL" : "SQLite");
+      var db = in.potenfyr.authcore.util.Database.connection;
+      report.append(db != null && !db.isClosed() ? " (open)" : " (closed)").append('\n');
+      for (String mod : new String[] {"luckperms", "floodgate", "vanish", "fabric-permissions-api-v0"})
+        report.append("  ").append(mod).append('=').append(in.potenfyr.authcore.compat.Compat.isModLoaded(mod)).append('\n');
+      report.append("  Dry run, no changes. ");
+      switch (target) {
+        case "premium" -> {
+          report.append("Use online-mode=true, online-mode-hybrid=false and proxy-support.enabled=false.\n");
+          if (!online || auth.onlineModeHybrid || proxy) issues++;
+        }
+        case "hybrid" -> {
+          report.append("Use online-mode=false, allow-offline-players=true, premium-auto-login=true and proxy-support.enabled=false. Review premium-real-uuid before switching.\n");
+          if (online || !auth.allowOfflinePlayers || !handshake) issues++;
+        }
+        case "proxy" -> {
+          report.append("Use online-mode=false, enable proxy-support, list trusted-proxies and restrict backend access. Verify forwarding at the proxy.\n");
+          if (online || !proxy) issues++;
+        }
+        default -> report.append("Preview /authcore validate premium, hybrid or proxy.\n");
+      }
       report.append("Validation finished with " + issues + " issue(s).");
       final String finalReport = report.toString();
       final boolean hasIssues = issues > 0;
@@ -1142,112 +1170,60 @@ public class Admin {
     }
   }
 
-  /**
-   * Handles the {@code /authcore list players} command.
-   *
-   * <p>Lists all registered player usernames stored in the AuthCoreServer database.
-   *
-   * @param source the command source
-   * @return 1 on success, 0 on failure
-   */
-  private static int listPlayersCommand(CommandSourceStack source) {
-    try {
-      ServerPlayer player = in.potenfyr.authcore.compat.Compat.sourcePlayer(source);
-
-      if (player != null)
-        AuthCoreServer.LOGGER.debug(
-            1,
-            "{} used '/authcore list players' command in the Server!",
-            player.getName().getString());
-
-      String usersList =
-          User.users.keySet().stream().map(UUID::toString).collect(Collectors.joining("\n "));
-
-      if (player != null)
-        return AuthCoreServer.LOGGER.toUser(
-            1, player.connection, AuthCoreServer.messages.promptAdminListOfPlayers, "Players");
-      else return AuthCoreServer.LOGGER.info(1, "List of Players in Authcore: " + usersList);
-
-    } catch (Exception err) {
-      return AuthCoreServer.LOGGER.error(
-          0, "Faced Error in '/authcore list players' Command: ", err);
-    }
+  private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> listCommand(
+      String kind, java.util.function.Function<Config.AdminCommands, Config.CommandPermissions> permission) {
+    return literal(kind)
+        .requires(CommandTree.require(source -> {
+          var rule = permission.apply(AuthCoreServer.config.commands.admin);
+          return McApiManager.PermissionUtil.hasForSource(source, rule.luckPermsNode, rule.permissionsLevel);
+        }))
+        .executes(ctx -> listPlayersCommand(ctx.getSource(), kind, 1))
+        .then(argument("page", IntegerArgumentType.integer(1, 1_000_000))
+            .executes(ctx -> listPlayersCommand(ctx.getSource(), kind, IntegerArgumentType.getInteger(ctx, "page"))));
   }
 
-  /**
-   * Handles the {@code /authcore list online-players} command.
-   *
-   * <p>Lists all players currently registered as online-mode in the database.
-   *
-   * @param source the command source
-   * @return 1 on success, 0 on failure
-   */
-  private static int listOnlineModePlayersCommand(CommandSourceStack source) {
-    try {
-      ServerPlayer player = in.potenfyr.authcore.compat.Compat.sourcePlayer(source);
-
-      if (player != null)
-        AuthCoreServer.LOGGER.debug(
-            1,
-            "{} used '/authcore list online-players' command in the Server!",
-            player.getName().getString());
-
-      String usernames =
-          User.users.values().stream()
-              .filter(user -> user.isPremium)
-              .map(user -> user.username)
-              .collect(Collectors.joining("\n "));
-
-      if (player != null)
-        return AuthCoreServer.LOGGER.toUser(
-            1,
-            player.connection,
-            AuthCoreServer.messages.promptAdminListOfPlayers,
-            "Online-Players");
-      else return AuthCoreServer.LOGGER.info(1, "List of Online-Players in Authcore: ", usernames);
-
-    } catch (Exception err) {
-      return AuthCoreServer.LOGGER.error(
-          0, "Faced Error in '/authcore list online-players' Command: ", err);
+  private static int listPlayersCommand(CommandSourceStack source, String kind, int page) {
+    ServerPlayer observer = in.potenfyr.authcore.compat.Compat.sourcePlayer(source);
+    var hidden = ModIntegrations.hiddenFrom(observer);
+    var names = new java.util.ArrayList<String>();
+    int offset = (page - 1) * 20;
+    if (kind.equals("sessions")) {
+      User.users.values().stream().distinct()
+          .filter(u -> u.isAuthenticated.get() && !hidden.contains(u.uuid))
+          .map(u -> u.username).sorted().skip(offset).limit(20).forEach(names::add);
+    } else {
+      if (!Database.connect()) return AuthCoreServer.LOGGER.info(0, "Account store unavailable");
+      String filter = switch (kind) {
+        case "online-players" -> "mode='online-mode'";
+        case "offline-players" -> "mode='offline-mode' AND password IS NOT NULL AND password<>''";
+        default -> "(mode='online-mode' OR (password IS NOT NULL AND password<>''))";
+      };
+      if (!hidden.isEmpty())
+        filter += " AND uuid NOT IN (" + String.join(",", java.util.Collections.nCopies(hidden.size(), "?")) + ")";
+      try (var query = Database.connection.prepareStatement(
+          "SELECT username FROM USERS WHERE " + filter + " ORDER BY username,uuid LIMIT 20 OFFSET ?")) {
+        int i = 1;
+        for (UUID id : hidden) query.setString(i++, id.toString());
+        query.setInt(i, offset);
+        try (var rows = query.executeQuery()) {
+          while (rows.next()) names.add(rows.getString(1));
+        }
+      } catch (java.sql.SQLException failure) {
+        return AuthCoreServer.LOGGER.error(0, "Unable to list accounts", failure);
+      }
     }
-  }
-
-  /**
-   * Handles the {@code /authcore list offline-players} command.
-   *
-   * <p>Lists all players currently registered as offline-mode in the database.
-   *
-   * @param source the command source
-   * @return 1 on success, 0 on failure
-   */
-  private static int listOfflineModePlayersCommand(CommandSourceStack source) {
-    try {
-      ServerPlayer player = in.potenfyr.authcore.compat.Compat.sourcePlayer(source);
-
-      if (player != null)
-        AuthCoreServer.LOGGER.debug(
-            1,
-            "{} used '/authcore list offline-players' command in the Server!",
-            player.getName().getString());
-
-      String usernames =
-          User.users.values().stream()
-              .filter(user -> !user.isPremium)
-              .map(user -> user.username)
-              .collect(Collectors.joining("\n "));
-
-      if (player != null)
-        return AuthCoreServer.LOGGER.toUser(
-            1,
-            player.connection,
-            AuthCoreServer.messages.promptAdminListOfPlayers,
-            "Offline-Players");
-      else return AuthCoreServer.LOGGER.info(1, "List of Offline-Players in Authcore: ", usernames);
-
-    } catch (Exception err) {
-      return AuthCoreServer.LOGGER.error(
-          0, "Faced Error in '/authcore list offline-players' Command: ", err);
+    if (observer == null) {
+      String label = switch (kind) {
+        case "online-players" -> "Online-Players";
+        case "offline-players" -> "Offline-Players";
+        case "sessions" -> "Sessions";
+        default -> "Players";
+      };
+      return AuthCoreServer.LOGGER.info(1, "List of " + label + " in Authcore: page " + page
+          + " " + String.join(", ", names));
     }
+    return sendTemplate(observer, AuthCoreServer.messages.promptAdminListOfPlayers, 1,
+        kind + " (page " + page + ")", names.isEmpty() ? "-" : String.join(", ", names));
   }
 
   /**
@@ -1389,22 +1365,13 @@ public class Admin {
             Security.Password.violationText(violation));
         return 0;
       }
-      user.recordPasswordHistory();
-
-      user.passwordEncryption = in.potenfyr.authcore.security.Encrypter.newCredentialAlgorithm(AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
-      user.password =
-          Encrypter.hash(user.passwordEncryption, password);
-
-      if (user.password == null) {
-        // Never leave the account unregistered because hashing failed
-        user.passwordEncryption = null;
+      String algorithm = Encrypter.newCredentialAlgorithm(AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
+      if (!user.replacePassword(user.password, algorithm, Encrypter.hash(algorithm, password), true)) {
         return sourcePlayer != null
             ? AuthCoreServer.LOGGER.toUser(
                 0, sourcePlayer.connection, AuthCoreServer.messages.promptUserPasswordIsBlank)
             : AuthCoreServer.LOGGER.info(0, "Failed to hash the new password for '{}'!", username);
       }
-
-      user.update("Password Change");
 
       if (sourcePlayer != null)
         return AuthCoreServer.LOGGER.toUser(
@@ -1456,6 +1423,7 @@ public class Admin {
       if (uuid != null) user = User.users.get(uuid);
       else if (username != null) user = User.getUserByUsername(username);
 
+      if (user != null && user.isActive && !ModIntegrations.visibleTo(user.player.get(), player)) user = null;
       Object uniqueId = username != null ? username : (uuid != null ? uuid : "Empty String!");
 
       if (user == null && player != null)
@@ -1468,7 +1436,11 @@ public class Admin {
             uniqueId);
       else if (player != null)
         return AuthCoreServer.LOGGER.toUser(
-            1, player.connection, AuthCoreServer.messages.promptAdminWhoIsUser, user.username);
+            1, player.connection, AuthCoreServer.messages.promptAdminWhoIsUser, user.username,
+            user.uuid, user.isBedrock.get() ? "Bedrock" : "Java",
+            user.isPremium ? "online-mode" : "offline-mode", "[redacted]",
+            user.isActive ? "Active" : "Offline", user.isRegistered.get(), "[redacted]",
+            TimeManager.toHumanDate(user.userCreatedMs), user.isAuthenticated.get());
       else
         return AuthCoreServer.LOGGER.info(
             1,
@@ -1556,6 +1528,9 @@ public class Admin {
         return AuthCoreServer.LOGGER.info(
             0, "User '{}' not Found in the database!", player.getName().getString());
 
+      if (!user.canChangeMode(player, true))
+        return sendTemplate(sourcePlayer, AuthCoreServer.messages.promptModeProof, 0);
+      in.potenfyr.authcore.security.SecurityLog.log("ADMIN_MODE", username + " online=true");
       user.isPremium = true;
       user.update("Player Mode -> Online-mode");
       user.logout(AuthCoreServer.messages.promptUserModeSetToOnline);
@@ -1624,17 +1599,12 @@ public class Admin {
         return AuthCoreServer.LOGGER.info(
             0, "User '{}' not Found in the database!", player.getName().getString());
 
-      // Offline-mode accounts authenticate with a password. A player who already registered
-      // one keeps it (they just log in with it); only auto-login accounts with a null
-      // password are asked to register a new one. The session is destroyed either way so the
-      // mode change takes effect on the next join.
-      boolean hadPassword = !StringUtils.isBlank(user.password);
+      if (!user.canChangeMode(player, false))
+        return sendTemplate(sourcePlayer, AuthCoreServer.messages.promptModeProof, 0);
+      in.potenfyr.authcore.security.SecurityLog.log("ADMIN_MODE", username + " online=false");
       user.isPremium = false;
       user.update("Player Mode -> Offline-mode");
-      user.logout(
-          hadPassword
-              ? AuthCoreServer.messages.promptUserModeSetToOfflineLogin
-              : AuthCoreServer.messages.promptUserModeSetToOffline);
+      user.logout(AuthCoreServer.messages.promptUserModeSetToOfflineLogin);
 
       if (sourcePlayer != null)
         return AuthCoreServer.LOGGER.toUser(

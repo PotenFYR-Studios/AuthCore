@@ -178,7 +178,8 @@ public class ServerEvents {
 
   /** Player join handler (loader-neutral - the fabric PacketSender arg was unused). */
   public static void onPlayerJoin(ServerGamePacketListenerImpl connection) {
-    if (connection == null || !JOINED_CONNECTIONS.add(connection)) return;
+    if (connection == null || in.potenfyr.authcore.integration.ModIntegrations.carpetActor(connection.player)
+        || !JOINED_CONNECTIONS.add(connection)) return;
 
     ServerPlayer player = connection.player;
 
@@ -244,7 +245,14 @@ public class ServerEvents {
 
     UUID uuid = player.getUUID();
     String username = player.getName().getString();
-    User user = User.getUser(username, uuid);
+    User user;
+    try {
+      user = User.forJoin(username, uuid);
+    } catch (java.sql.SQLException | RuntimeException problem) {
+      SecurityLog.log("IDENTITY_LOOKUP_FAILED", "Storage unavailable or conflicting identity");
+      connection.disconnect(in.potenfyr.authcore.compat.Compat.text("Account lookup failed. Contact the server operator."));
+      return;
+    }
     boolean brandNew = false;
 
     // Consume THIS connection's server-side verification marker exactly once (see
@@ -254,6 +262,56 @@ public class ServerEvents {
     final boolean premiumVerifiedThisJoin =
         AuthCoreServer.consumePremiumVerified(
             uuid, in.potenfyr.authcore.compat.Compat.networkConnection(connection));
+
+    var auth = AuthCoreServer.config.session.authentication;
+    boolean bedrock = in.potenfyr.authcore.network.McApiManager.isBedrockPlayer(uuid);
+    boolean verifiedPremium = !bedrock && !AuthCoreServer.config.session.proxySupport.enabled
+        && AuthCoreServer.isServerDetected()
+        && (onlineServer ? !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid)
+                         : premiumVerifiedThisJoin);
+    if ((bedrock && !auth.allowBedrockPlayers)
+        || (!bedrock && auth.floodgateAutoLogin && username.startsWith("."))
+        || (user != null && !uuid.equals(user.uuid) && (bedrock || user.uuid.getMostSignificantBits() == 0))) {
+      AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserBedrockPlayersNotAllowed);
+      return;
+    }
+    if (!verifiedPremium && (!auth.allowOfflinePlayers
+        || (onlineServer && !bedrock && (!auth.onlineModeHybrid || AuthCoreServer.config.session.proxySupport.enabled)))) {
+      AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserOfflinePlayersNotAllowed);
+      return;
+    }
+
+    // Check identity before duplicate eviction, session resume or any mutation of the account.
+    if (user != null && !username.equals(user.username) && !uuid.equals(user.uuid)) {
+      AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserPremiumDifferentUUID);
+      return;
+    }
+    if (user != null && in.potenfyr.authcore.security.PremiumIdentity.rejectJoin(
+        verifiedPremium, user.isPremium || user.premiumDowngradePending, user.isRegistered.get(),
+        AuthCoreServer.isPremiumRealUuidEnabled(), user.uuid, uuid)) {
+      SecurityLog.log("PREMIUM_SESSION_UNVERIFIED", "Rejected conflicting account identity");
+      AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserPremiumSessionUnverified);
+      return;
+    }
+
+    var farm = AuthCoreServer.config.session.authIntelligence.registrationFarm;
+    if (farm.maxConcurrentSessionsPerIp > 0 && joinServer != null
+        && !in.potenfyr.authcore.security.AuthIntelligence.exemptAddress(player.getIpAddress(), verifiedPremium)) {
+      int count = 0;
+      for (ServerPlayer other : joinServer.getPlayerList().getPlayers()) {
+        if (other == player || !in.potenfyr.authcore.network.ProxySupport.sameAddress(
+            player.getIpAddress(), other.getIpAddress())) continue;
+        User active = User.getUser(other);
+        if (active == null || !active.isActive || active.player.get() != other
+            || (farm.exemptVerified && active.verifiedThisJoin)) continue;
+        count++;
+      }
+      if (count >= farm.maxConcurrentSessionsPerIp
+          && in.potenfyr.authcore.security.AuthIntelligence.blockExcess("SESSION_LIMIT")) {
+        connection.disconnect(in.potenfyr.authcore.compat.Compat.text("Too many connections from this address."));
+        return;
+      }
+    }
 
     // Duplicate login handling
     if (user != null && user.isActive) {
@@ -297,19 +355,12 @@ public class ServerEvents {
         // would kick BOTH connections.
         AuthCoreServer.LOGGER.toKick(
             false, user.connection, AuthCoreServer.messages.promptUserAnotherAccountSession);
+        user.endSession();
         user.isActive = false;
       }
 
-} else if (user == null) {
-      // A brand-new account. On an online-mode server every accepted player with a REAL
-      // (non-offline) UUID is premium (the server itself authenticated them) - offline-UUID
-      // players are accepted by the hybrid login flow and are OFFLINE. On an offline-mode
-      // server the online-mode status is verified ASYNCHRONOUSLY (below) so the join path
-      // never blocks on a Mojang API call - verified players are auto-logged-in as soon as
-      // the lookup returns.
-      boolean premiumNew =
-          onlineServer && !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid);
-      user = new User(uuid, username, System.currentTimeMillis(), premiumNew);
+    } else if (user == null) {
+      user = new User(uuid, username, System.currentTimeMillis(), verifiedPremium);
       brandNew = true;
     }
 
@@ -384,6 +435,7 @@ public class ServerEvents {
 
     // Establish connection
     user.connect(connection);
+    user.verifiedThisJoin = verifiedPremium;
 
     // Limbo crash recovery FIRST: a leftover snapshot means the previous limbo session ended
     // without a clean unlock (server crash / kill). It must be restored and deleted before ANY
@@ -450,7 +502,7 @@ public class ServerEvents {
         in.potenfyr.authcore.util.TaskScheduler.getInstance()
             .setTimeout(
                 () -> {
-                  if (joinUser == null || !joinUser.isActive || joinUser.connection == null)
+                  if (joinUser == null || !joinUser.isActive || joinUser.connection != connection)
                     return;
                   com.google.gson.JsonObject geo2 = McApiManager.geoIpCached(player.getIpAddress());
                   if (geo2 != null
@@ -459,7 +511,7 @@ public class ServerEvents {
                     joinUser.geoIpData = geo2;
                   if (joinUser.isProxy.get())
                     AuthCoreServer.LOGGER.toKick(
-                        false, joinUser.connection, AuthCoreServer.messages.promptUserProxyNotAllowed);
+                        false, connection, AuthCoreServer.messages.promptUserProxyNotAllowed);
                 },
                 7000L);
       }
@@ -474,21 +526,11 @@ public class ServerEvents {
     // equally safe against session hijacking (the companion token alone cannot resume a
     // session from another IP).
 
-    // Online-mode-only servers: when offline (cracked) players are disallowed, reject any
-    // join the server did NOT verify as a genuine online-mode session. On an online-mode
-    // server only real-UUID clients were verified by vanilla (offline-UUID clients were
-    // accepted by the hybrid login flow and are offline); on an offline-mode server a real
-    // online-mode player was verified by the handshake mixin, everyone else is offline and
-    // is kicked - before session resume, register or login can happen.
-    if (!AuthCoreServer.config.session.authentication.allowOfflinePlayers
-        && !((onlineServer && !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid))
-            || premiumVerifiedThisJoin)) {
-      AuthCoreServer.LOGGER.debug(
-          false,
-          "{} | join - offline-mode players are not allowed on this server, kicking",
-          username);
-      AuthCoreServer.LOGGER.toKick(
-          false, connection, AuthCoreServer.messages.promptUserOfflinePlayersNotAllowed);
+    if (bedrock && auth.floodgateAutoLogin && !user.isRegistered.get()
+        && !user.isPremium && !user.premiumDowngradePending
+        && (user.authSecret == null || user.authSecret.isBlank())
+        && in.potenfyr.authcore.network.McApiManager.trustedFloodgate(uuid, username)) {
+      user.login(player);
       return;
     }
 
@@ -513,7 +555,8 @@ public class ServerEvents {
           user.ipAddress);
     }
 
-    if (user.uuid.equals(uuid) && sameIpOk && user.isActiveSession.get()) {
+    if ((verifiedPremium || (user.isRegistered.get() && !user.isPremium && !user.premiumDowngradePending))
+        && user.uuid.equals(uuid) && sameIpOk && user.isActiveSession.get()) {
 
       AuthCoreServer.LOGGER.debug(
           false,
@@ -531,39 +574,6 @@ public class ServerEvents {
       return;
     }
 
-    // Premium auto-login.
-    //
-    // Online-mode status comes ONLY from the server's own Mojang session authentication
-    // (online-mode servers verify every real-UUID profile via the session service - captured
-    // by the ServerLoginNetworkHandlerMixin premium hook; offline-UUID clients there were
-    // accepted by the hybrid login flow and are OFFLINE) - AuthCore makes NO Mojang API
-    // calls. On offline-mode servers the server never authenticates anyone, so no player can
-    // be online-mode unless the handshake mixin verified them: DB records flagged
-    // "online-mode" by earlier builds are stale and are downgraded instead of trusted
-    // (previously they were auto-registered / auto-logged-in, which silently bypassed
-    // registration for offline players).
-    //
-    // The premium-auto-login CONFIG is always respected, regardless of the server's mode
-    // (it defaults to enabled). With it OFF, verified online-mode players are treated like any
-    // standard account: since auto-login accounts keep a NULL password, they are asked to
-    // /register on their next re-auth (their premium status itself is NOT destroyed, so the
-    // auto-login simply resumes when the admin turns the config back on).
-    //
-    // A player's OWN mode choice is honored: brand-new accounts and accounts whose stored
-    // mode is online auto-login when the session is verified; an account the player (or an
-    // admin) explicitly switched to offline-mode is NEVER auto-logged-in - it is asked to
-    // register/login like any offline account, even on an online-mode server.
-    boolean verifiedPremium =
-        (onlineServer && !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid))
-            || premiumVerifiedThisJoin;
-    //
-    // An account WITHOUT a password is auto-logged-in as well: nobody ever proved ownership of it
-    // with a password, and the verified owner of the name is the only one who can prove anything
-    // about it. This is what a premium player's account looks like when it was created by a build
-    // that did not flag it (1.0.0 - 1.0.2 never verified real accounts on offline servers, and
-    // 1.0.3 cleared the flag on every restart): verified, yet "not brand-new and not premium" -
-    // the player was told they were verified and then left in the limbo with a register prompt.
-    // (An account switched to offline-mode keeps password login as soon as it HAS a password.)
     if (verifiedPremium && user.premiumDowngradePending) {
       // a previous unverified session of this cached account never ended cleanly
       user.premiumDowngradePending = false;
@@ -598,50 +608,7 @@ public class ServerEvents {
       return;
     }
 
-    // Premium name ownership on an ONLINE server: the server verifies every genuine premium
-    // profile, so a session that was NOT verified as premium can never use a stored premium
-    // account's name. Without this check an offline client (hybrid mode) claiming a premium
-    // player's name reached the limbo and could /register a password onto that account.
-    if (onlineServer && user.isPremium && !verifiedPremium && !user.uuid.equals(uuid)) {
-      SecurityLog.log(
-          "PREMIUM_NAME_COLLISION",
-          username + " joined with a different uuid while the account is premium - rejected");
-      user.kick(AuthCoreServer.messages.promptUserPremiumDifferentUUID);
-      return;
-    }
-
-    // Stale premium flag: the account claims online-mode but THIS session was not verified as
-    // premium. Only the IN-MEMORY flag is downgraded here so the player is asked to
-    // register/login; the DB row is NOT written before authentication - otherwise any client
-    // claiming a premium player's name (hybrid mode, name collision) could permanently clear
-    // that account's online-mode flag. The downgrade is persisted after a successful password
-    // login (Login#finishLogin), where ownership is proven.
-    //
-    // OFFLINE-mode server: when AuthCore verifies Mojang sessions itself, an unverified session
-    // must not get at an account that only a verified session can own:
-    //  - an online-mode account WITHOUT a password: the register prompt below would let anyone
-    //    who types the name set a password on a premium player's account and take over their
-    //    inventory (on an offline server everyone claiming the name shares its offline uuid);
-    //  - with premium-real-uuid, an account stored under a real (Mojang) uuid: an unverified
-    //    session joins with the OFFLINE uuid and would split the account from its player data.
-    // The player is disconnected with a clear message instead (also while Mojang's session servers
-    // are unreachable - exactly what an online-mode server does). Not armed through user.kick():
-    // the kick cooldown would then lock the real owner out for the next minutes.
-    // A missing handshake cannot establish ownership, even during a server-wide outage.
-    if (!onlineServer
-        && !verifiedPremium
-        && AuthCoreServer.isPremiumVerificationEnabled()
-        && in.potenfyr.authcore.security.PremiumIdentity.requiresVerifiedSession(
-            user.isPremium, user.isRegistered.get(), AuthCoreServer.isPremiumRealUuidEnabled(),
-            brandNew ? null : user.uuid)) {
-      SecurityLog.log(
-          "PREMIUM_SESSION_UNVERIFIED",
-          username + " | " + player.getIpAddress() + " - unverified session for a premium account, rejected");
-      AuthCoreServer.LOGGER.toKick(
-          false, connection, AuthCoreServer.messages.promptUserPremiumSessionUnverified);
-      return;
-    }
-
+    // Only a successful password login may persist a downgrade.
     if (user.isPremium && !verifiedPremium) {
       user.isPremium = false;
       user.premiumDowngradePending = true;
@@ -891,7 +858,8 @@ public class ServerEvents {
 
   /** Player leave handler */
   public static void onPlayerLeave(ServerGamePacketListenerImpl connection) {
-    if (connection == null || !LEFT_CONNECTIONS.add(connection)) return;
+    if (connection == null || in.potenfyr.authcore.integration.ModIntegrations.carpetActor(connection.player)
+        || !LEFT_CONNECTIONS.add(connection)) return;
     // The dedupe marker and any packet-sequence state must never outlive the connection:
     // these sets are keyed by the connection object (a strong reference to the player/level),
     // so a missed removal leaks one entry per join for the whole server uptime.
@@ -938,7 +906,10 @@ public class ServerEvents {
       // Drop the join-time uuid alias (see User.connect): the account must remain reachable only
       // through its canonical stored uuid once this session is gone. Skipped for a stale leave -
       // a stale connection sharing the drifted uuid would drop the NEW session's alias.
-      if (!staleTeardown) user.releaseJoinUuid(uuid);
+      if (!staleTeardown) {
+        user.endSession();
+        user.releaseJoinUuid(uuid);
+      }
 
       // An unverified session under an online-mode account's name ended without a password
       // login: the account is still online-mode (see User.premiumDowngradePending).

@@ -86,11 +86,20 @@ public abstract class EntityMixin {
   }
   *//*?} else {*/
   @Inject(
-      method = {"handlePortal()V", "method_18379()V", "handleNetherPortal()V"},
+      method = "handlePortal()V",
       at = @At("HEAD"),
       cancellable = true,
       require = 0)
   private void authCore$blockPortal(CallbackInfo ci) {
+    if (blockLobbyPortal()) ci.cancel();
+  }
+  /*?}*/
+
+  /*? if >= 1.21 && < 26 {*/
+  // The same jar also runs on 1.20.6. These old names have no entry in the 1.21 mappings.
+  @Inject(method = {"method_18379()V", "handleNetherPortal()V"}, remap = false,
+      at = @At("HEAD"), cancellable = true, require = 0)
+  private void authCore$blockLegacyPortal(CallbackInfo ci) {
     if (blockLobbyPortal()) ci.cancel();
   }
   /*?}*/

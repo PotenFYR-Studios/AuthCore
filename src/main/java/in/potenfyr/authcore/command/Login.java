@@ -3,7 +3,7 @@ package in.potenfyr.authcore.command;
 
 import static com.mojang.brigadier.arguments.StringArgumentType.getString;
 import static com.mojang.brigadier.arguments.StringArgumentType.string;
-import static net.minecraft.commands.Commands.argument;
+import static in.potenfyr.authcore.command.CommandTree.argument;
 import static net.minecraft.commands.Commands.literal;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -32,7 +32,7 @@ public class Login {
   public static void load(CommandDispatcher<CommandSourceStack> dispatcher) {
     var root = dispatcher.register(
         literal("login")
-            .requires(CommandVisibility::canLogin)
+            .requires(CommandTree.require(CommandVisibility::canLogin))
             .then(
                 // Add the "password" argument to the command.
                 argument("password", string())
@@ -47,6 +47,7 @@ public class Login {
                                         getString(ctx, "password"),
                                         getString(ctx, "2fa-code"))))));
     CommandTree.guardExecution(root, CommandVisibility.LOGIN);
+    CommandTree.shortAlias(dispatcher, "l", root);
   }
 
   /**
@@ -91,7 +92,7 @@ public class Login {
 
       // Defense in depth: re-verify the command prerequisites at execution time (the
       // requires() predicate may have been evaluated earlier or bypassed)
-      if (user.player.get() != player || !user.isInLobby.get() || user.isAuthenticated.get())
+      if (!user.inLimbo(player))
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserAlreadyRegistered);
 
@@ -187,7 +188,9 @@ public class Login {
               server.execute(
                   () -> {
                     try {
-                      finishLogin(user, player, password, authCode, passwordOk);
+                      if (java.util.Objects.equals(storedHash, user.password)
+                          && java.util.Objects.equals(storedAlgo, user.passwordEncryption))
+                        finishLogin(user, player, password, authCode, passwordOk);
                     } catch (Exception err) {
                       AuthCoreServer.LOGGER.error(0, "Faced Error in '/login' Command: ", err);
                     } finally {
@@ -221,7 +224,7 @@ public class Login {
       User user, ServerPlayer player, String password, String authCode, boolean passwordOk) {
     UUID uuid = player.getUUID();
     String username = player.getName().getString();
-    if (user.player.get() != player || !user.isInLobby.get() || user.isAuthenticated.get())
+    if (!user.inLimbo(player))
       return 0;
 
     if (passwordOk) {
@@ -328,7 +331,8 @@ public class Login {
       // Security events (log + webhook + login history - the history row is written by
       // user.login() so every login path is recorded consistently)
       int risk = user.riskScore;
-      SecurityLog.log("LOGIN_SUCCESS", username + " | IP: " + player.getIpAddress() + " | Risk: " + risk);
+      if (AuthCoreServer.config.session.security.auditLogin)
+        SecurityLog.log("LOGIN_SUCCESS", username + " | Risk: " + risk);
 
       if (risk >= AuthCoreServer.config.session.intelligence.alertRiskThreshold)
         Webhook.sendEmbed(
@@ -397,7 +401,8 @@ public class Login {
             if (fresh == null || fresh.equals(verifiedHash)) return;
             Runnable apply =
                 () -> {
-                  if (!java.util.Objects.equals(user.password, verifiedHash)) return;
+                  if (User.getUser(user.uuid) != user || !java.util.Objects.equals(user.password, verifiedHash)
+                      || !java.util.Objects.equals(user.passwordEncryption, storedAlgo)) return;
                   user.passwordEncryption = configured;
                   user.password = fresh;
                   user.update("Password hash upgraded on login");

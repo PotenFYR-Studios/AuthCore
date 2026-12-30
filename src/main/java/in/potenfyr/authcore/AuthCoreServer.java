@@ -68,42 +68,13 @@ public class AuthCoreServer {
 
     serverOnlineMode = online;
 
-    // Auto-migration: on a server without Mojang session verification no account can be
-    // premium - stale premium flags from earlier builds are bulk-cleared once per boot so
-    // they cannot keep bypassing registration. Genuinely online-mode accounts are re-flagged
-    // automatically when the server verifies Mojang sessions again.
-    //
-    // NOT when AuthCore verifies Mojang sessions itself (offline server + premium auto-login, no
-    // proxy): the flags on such a server were set by a genuine verification, and clearing them on
-    // every boot sent every returning premium player back to the register prompt after the first
-    // restart ("it says verified but I am still in the limbo"). A flag can no longer bypass
-    // anything there - auto-login needs a verified session on THAT join.
-    if (!online && !premiumFlagMigrationDone && !isPremiumVerificationEnabled()) {
-      premiumFlagMigrationDone = true;
-      try {
-        int cleared = in.potenfyr.authcore.util.Database.downgradePremiumAccounts();
-        if (cleared > 0)
-          LOGGER.info(
-              true,
-              "Auto-migration: {} account(s) marked as online-mode were moved to offline-mode "
-                  + "authentication - this server does not verify Mojang sessions, so online-mode "
-                  + "auto-login is unavailable here.",
-              cleared);
-      } catch (Exception err) {
-        LOGGER.debug(false, "Online-mode flag migration failed (best-effort):", err);
-      }
-    }
-
     LOGGER.info(
         true,
         "Server session-authentication detected: {}",
         online
             ? "online-mode (Mojang session checks active)"
-            : "offline-mode (no Mojang session checks)");
+            : "offline-mode (vanilla session checks disabled)");
   }
-
-  /** Guards the one-per-boot premium-flag bulk migration. */
-  private static volatile boolean premiumFlagMigrationDone = false;
 
   /**
    * Effective server mode for premium decisions: the REAL server.properties mode, detected
@@ -171,11 +142,11 @@ public class AuthCoreServer {
    */
   public static boolean consumePremiumVerified(java.util.UUID uuid, Object connection) {
     if (uuid == null) return false;
-    java.lang.ref.WeakReference<Object> ref = PREMIUM_VERIFIED.remove(uuid);
+    java.lang.ref.WeakReference<Object> ref = PREMIUM_VERIFIED.get(uuid);
     if (ref == null) return false;
     Object bound = ref.get();
-    if (bound == UNBOUND) return true;
-    return bound != null && connection != null && bound == connection;
+    if (bound == null || (bound == UNBOUND ? connection != null : bound != connection)) return false;
+    return PREMIUM_VERIFIED.remove(uuid, ref);
   }
 
   /** Drops the per-join verification marker (called on player leave). */
@@ -361,16 +332,10 @@ public class AuthCoreServer {
             "password-hash-algorithm is 'md5' which is cryptographically broken! "
                 + "Strongly recommend switching to 'argon2' or 'bcrypt'.");
 
-      // Online-mode servers must keep the secure chat profile disabled so clients without
-      // one (cracked / modded / hybrid offline players) can still join and chat - the secure
-      // profile requirement otherwise kicks them right after login. Only shown once the real
-      // server mode was detected as online (at boot the mode is not known yet).
-      if (serverOnlineMode != null && serverOnlineMode)
-        LOGGER.warn(
-            false,
-            "server.properties online-mode=true - keep enable-secure-profile=false in "
-                + "server.properties so players without a secure chat profile (offline/"
-                + "modded clients) can still join and chat.");
+      if (isServerDetected() && isServerOnline() && config.session.authentication.onlineModeHybrid
+          && config.session.authentication.allowOfflinePlayers && !config.session.proxySupport.enabled)
+        LOGGER.warn(false, "Direct mixed login needs enforce-secure-profile=false in server.properties "
+            + "for clients without a signed chat profile.");
 
       if (config.debugMode)
         LOGGER.warn(false, "debug-mode is enabled - this increases console log spam!");

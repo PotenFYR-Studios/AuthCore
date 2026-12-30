@@ -5,7 +5,7 @@ import in.potenfyr.authcore.security.SecurityLog;
 
 import static com.mojang.brigadier.arguments.StringArgumentType.getString;
 import static com.mojang.brigadier.arguments.StringArgumentType.string;
-import static net.minecraft.commands.Commands.argument;
+import static in.potenfyr.authcore.command.CommandTree.argument;
 import static net.minecraft.commands.Commands.literal;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -36,7 +36,7 @@ public class Register {
   public static void load(CommandDispatcher<CommandSourceStack> dispatcher) {
     var root = dispatcher.register(
         literal("register")
-            .requires(CommandVisibility::canRegister)
+            .requires(CommandTree.require(CommandVisibility::canRegister))
             .then(
                 argument("password", string())
                     .executes(
@@ -45,12 +45,12 @@ public class Register {
                                 ctx.getSource(), getString(ctx, "password"), null, null))
                     .then(
                         argument("confirm-password", string())
-                            .requires(
+                            .requires(CommandTree.require(
                                 ctx ->
                                     AuthCoreServer.config
                                         .session
                                         .authentication
-                                        .registerPasswordConfirmation)
+                                        .registerPasswordConfirmation))
                             .executes(
                                 ctx ->
                                     registerCommand(
@@ -80,6 +80,7 @@ public class Register {
                                         getString(ctx, "2fa-code"))))));
     // State guard: run only in the right state, otherwise explain why (see CommandVisibility).
     CommandTree.guardExecution(root, CommandVisibility.REGISTER);
+    CommandTree.shortAlias(dispatcher, "reg", root);
   }
 
   /**
@@ -127,9 +128,13 @@ public class Register {
             0, player.connection, AuthCoreServer.messages.promptUserAlreadyRegistered);
 
       // Defense in depth: re-verify the command prerequisites at execution time
-      if (!user.isInLobby.get() || user.isAuthenticated.get())
+      if (!user.inLimbo(player))
         return AuthCoreServer.LOGGER.toUser(
             0, player.connection, AuthCoreServer.messages.promptUserAlreadyRegistered);
+
+      if (!user.enrollmentAllowed(player))
+        return AuthCoreServer.LOGGER.toUser(
+            0, player.connection, AuthCoreServer.messages.promptInvitationRequired);
 
       // Account lock check (persistent auto-lock after repeated failed logins)
       if (AuthCoreServer.config.session.accountLock.enabled && user.isLocked()) {
@@ -203,6 +208,8 @@ public class Register {
         // or a second /register may have raced this one).
         final net.minecraft.server.MinecraftServer server =
             in.potenfyr.authcore.compat.Compat.getServer(player);
+        boolean checkName = AuthCoreServer.config.session.authentication.reservePremiumNames
+            && !user.verifiedThisJoin && !McApiManager.isBedrockPlayer(uuid);
         if (server != null) {
           if (!user.passwordCheckInFlight.compareAndSet(false, true))
             return AuthCoreServer.LOGGER.toUser(
@@ -218,9 +225,11 @@ public class Register {
           try {
             AuthCoreServer.IO_EXECUTOR.execute(
                 () -> {
+                  var status = checkName ? McApiManager.checkJavaName(username) : McApiManager.NameStatus.AVAILABLE;
                   String hash = null;
                   try {
-                    hash = in.potenfyr.authcore.security.Encrypter.hash(algorithm, password);
+                    if (status == McApiManager.NameStatus.AVAILABLE)
+                      hash = in.potenfyr.authcore.security.Encrypter.hash(algorithm, password);
                   } catch (Throwable err) {
                     AuthCoreServer.LOGGER.debug(false, "Password hashing failed:", err);
                   } finally {
@@ -230,10 +239,14 @@ public class Register {
                   server.execute(
                       () -> {
                         try {
-                          if (user.player.get() != player
-                              || !user.isInLobby.get()
-                              || user.isAuthenticated.get()
-                              || user.isRegistered.get()) return;
+                          if (!user.inLimbo(player) || user.isRegistered.get()) return;
+                          if (status != McApiManager.NameStatus.AVAILABLE) {
+                            in.potenfyr.authcore.security.SecurityLog.log("NAME_" + status, username);
+                            if (status == McApiManager.NameStatus.RESERVED)
+                              AuthCoreServer.LOGGER.toKick(false, player.connection, AuthCoreServer.messages.promptUserPremiumSessionUnverified);
+                            else AuthCoreServer.LOGGER.toUser(false, player.connection, AuthCoreServer.messages.promptUserNameLookupUnavailable);
+                            return;
+                          }
                           completeRegistration(user, player, username, algorithm, computed);
                         } catch (Exception err) {
                           AuthCoreServer.LOGGER.error(0, "Faced Error in '/register' Command: ", err);
@@ -251,6 +264,7 @@ public class Register {
           return 1;
         }
 
+        if (checkName) return AuthCoreServer.LOGGER.toUser(0, player.connection, AuthCoreServer.messages.promptUserNameLookupUnavailable);
         // No server handle (cannot happen for a live player): hash inline.
         String algorithm =
             in.potenfyr.authcore.security.Encrypter.newCredentialAlgorithm(
@@ -278,6 +292,17 @@ public class Register {
       return;
     }
 
+    if (!user.enrollmentAllowed(player)) {
+      AuthCoreServer.LOGGER.toUser(0, player.connection, AuthCoreServer.messages.promptInvitationRequired);
+      return;
+    }
+    if (!user.allowRegistrationAddress(player.getIpAddress())) {
+      AuthCoreServer.LOGGER.toUser(0, player.connection, AuthCoreServer.messages.promptUserRegistrationLimit);
+      return;
+    }
+    user.registerHashed(player, algorithm, hash);
+    if (!user.isRegistered.get()) return;
+    user.passwordProvenOn = player.connection;
     AuthCoreServer.LOGGER.debug(
         1, "{} has been registered to the Server!", player.getName().getString());
     AuthCoreServer.LOGGER.toUser(
@@ -290,15 +315,13 @@ public class Register {
         player.getIpAddress(),
         AuthCoreServer.config.session.authentication.allowTOTPSupport);
 
-    user.passwordProvenOn = player.connection;
-    user.registerHashed(player, algorithm, hash); // broadcasts the auth state on login
-
     // authentication.auto-luck-perms-group: give newly registered accounts their group.
     String autoGroup = AuthCoreServer.config.session.authentication.autoLuckPermsGroup;
     if (user.isRegistered.get() && autoGroup != null && !autoGroup.isBlank())
       McApiManager.PermissionUtil.addGroup(user.uuid, autoGroup);
 
-    in.potenfyr.authcore.security.SecurityLog.log("REGISTER", username + " | IP: " + player.getIpAddress());
+    if (AuthCoreServer.config.session.security.auditRegistration)
+      in.potenfyr.authcore.security.SecurityLog.log("REGISTER", username);
     in.potenfyr.authcore.security.AuthIntelligence.recordRegistration(username, player.getIpAddress());
     in.potenfyr.authcore.network.Webhook.sendRegistration(
         ":white_check_mark: **" + username + "** registered on the server.");

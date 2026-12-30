@@ -23,81 +23,30 @@ for arg in "$@"; do
     *) [ -z "$VARIANT_ARG" ] && VARIANT_ARG="$arg" ;;
   esac
 done
-VARIANT="${VARIANT_ARG:-}"
-
-# Auto-download java-jars / provided libraries if missing
-if [ ! -d "$REPO/java-jars" ] || [ ! -d "$REPO/java-jars/provided" ] || [ ! -f "$REPO/java-jars/provided/luckperms-api-5.5.jar" ]; then
-  echo "== java-jars missing or incomplete - downloading automatically =="
-  bash "$REPO/test/install-java-and-provided-jars.sh"
-fi
-
-# If javac is not on PATH, check if portable JDK in java-jars can be used
-if ! command -v javac >/dev/null 2>&1; then
-  for pjdk in "$REPO/java-jars/jdk-25" "$REPO/java-jars/jdk-21" "$REPO/java-jars/jdk-17"; do
-    if [ -x "$pjdk/bin/javac" ] || [ -f "$pjdk/bin/javac.exe" ]; then
-      echo "== using portable JDK: $pjdk =="
-      export PATH="$pjdk/bin:$PATH"
-      export JAVA_HOME="$pjdk"
-      break
-    fi
-  done
-fi
-
-# --- locate the newest loadable compiled variant -------------------------------
-java_major() {
-  command -v java >/dev/null 2>&1 \
-    && java -version 2>&1 | head -1 | sed -n 's/.*"\([0-9][0-9]*\).*/\1/p' || echo 0
+VARIANT="${VARIANT_ARG:-1.21.11-fabric}"
+[[ "$VARIANT" =~ ^[0-9.]+-(fabric|forge|neoforge)$ && -d "$REPO/versions/$VARIANT" ]] || {
+  echo "Unknown variant: $VARIANT" >&2
+  exit 1
 }
-RUNTIME_MAJOR=$(java_major)
-
-command -v javac >/dev/null 2>&1 \
-  || { echo "ERROR: javac not found on PATH - install a JDK (17+)";
-       exit 1; }
-
-MAIN_CLASSES=""
-NEWEST=0
-for dir in "$REPO"/versions/*/build/classes/java/main; do
-  marker="$dir/in/potenfyr/authcore/models/Config.class"
-  [ -f "$marker" ] || continue
-  major=$(( $(od -An -tu1 -j7 -N1 "$marker" | tr -d ' ') ))
-  # classfile major -> Java version: major-44
-  needed=$(( major - 44 ))
-  if [ "$RUNTIME_MAJOR" -gt 0 ] && [ "$needed" -gt "$RUNTIME_MAJOR" ]; then
-    echo "skip (needs Java $needed, runtime is $RUNTIME_MAJOR): $dir"
-    continue
-  fi
-  built=$(stat -c %Y "$marker" 2>/dev/null || stat -f %m "$marker" 2>/dev/null || echo 0)
-  if [ "$built" -gt "$NEWEST" ]; then NEWEST=$built; MAIN_CLASSES="$dir"; fi
-done
-
-if [ -n "$VARIANT" ]; then
-  CAND="$REPO/versions/$VARIANT/build/classes/java/main"
-  [ -f "$CAND/in/potenfyr/authcore/models/Config.class" ] && MAIN_CLASSES="$CAND"
+if [ -n "${JAVA_HOME:-}" ]; then
+  if command -v cygpath >/dev/null; then JAVA_HOME="$(cygpath -u "$JAVA_HOME")"; fi
+  export PATH="$JAVA_HOME/bin:$PATH"
 fi
-
-[ -n "$MAIN_CLASSES" ] || { echo "ERROR: compiled mod classes not found - run 'test/build.sh' first."; exit 1; }
-echo "== testing against: $MAIN_CLASSES (runtime Java ${RUNTIME_MAJOR:-?}) =="
-
-OUT="$SCRIPT_DIR/security-out"
+command -v javac >/dev/null || { echo "Set JAVA_HOME to a JDK for $VARIANT"; exit 1; }
+MAIN_CLASSES="${AUTHCORE_TEST_JAR:-$REPO/versions/$VARIANT/build/classes/java/main}"
+if [ -n "${AUTHCORE_TEST_JAR:-}" ]; then
+  [ -f "$MAIN_CLASSES" ] || { echo "Missing test jar: $MAIN_CLASSES"; exit 1; }
+  MAIN_CLASSES="$(cd "$(dirname "$MAIN_CLASSES")" && pwd)/$(basename "$MAIN_CLASSES")"
+fi
+OUT="$SCRIPT_DIR/security-out/$VARIANT"
+LIBS="$SCRIPT_DIR/security-libs/$VARIANT"
 mkdir -p "$OUT"
-LIBS="$SCRIPT_DIR/security-libs"
-VARIANT_FOR_EXPORT="${VARIANT:-1.21.11-fabric}"
-# Keep the 1.18.2 beta SLF4J API out of newer variants' wildcard classpaths.
-case "$MAIN_CLASSES" in
-  */versions/1.18.2-*/build/classes/java/main)
-    VARIANT_FOR_EXPORT="${MAIN_CLASSES%/build/classes/java/main}"
-    VARIANT_FOR_EXPORT="${VARIANT_FOR_EXPORT##*/}"
-    LIBS="$LIBS/$VARIANT_FOR_EXPORT" ;;
-esac
-
-# --- classpath -------------------------------------------------------------------
-if [ ! -d "$LIBS" ] || [ -z "$(ls "$LIBS"/*.jar 2>/dev/null)" ]; then
-  echo "== exporting variant libs via :$VARIANT_FOR_EXPORT:exportSecurityTestLibs =="
-  if ! (cd "$REPO" && ./gradlew ":$VARIANT_FOR_EXPORT:exportSecurityTestLibs" -q 2>/dev/null); then
-    echo "== falling back to the docker builder =="
-    (cd "$REPO" && bash "$SCRIPT_DIR/build.sh" ":$VARIANT_FOR_EXPORT:exportSecurityTestLibs")
-  fi
+if [ "${AUTHCORE_CLASSES_READY:-}" != 1 ]; then
+  flags=(--configure-on-demand)
+  case "$VARIANT" in 26.4.1-*) flags+=(-Pinclude2641);; esac
+  (cd "$REPO" && bash gradlew "${flags[@]}" ":$VARIANT:exportSecurityTestLibs")
 fi
+echo "== testing against: $MAIN_CLASSES =="
 [ -d "$LIBS" ] && [ -n "$(ls "$LIBS"/*.jar 2>/dev/null)" ] \
   || { echo "ERROR: no exported libs in $LIBS"; exit 1; }
 
@@ -140,6 +89,11 @@ javac -encoding UTF-8 -cp "$CP_NATIVE" -d "$OUT_NATIVE" \
   "$SRC_LOGGER" \
   "$SRC_TESTS" "${SRC_TESTS%AuthCoreSecurityTests.java}AuthStateTest.java" \
   "${SRC_TESTS%AuthCoreSecurityTests.java}CredentialPrivacyTest.java"
+
+if [[ "$VARIANT" == 26.4.1-* ]]; then
+  javac -encoding UTF-8 -cp "$CP_NATIVE" -d "$OUT_NATIVE" "${SRC_TESTS%AuthCoreSecurityTests.java}NativeCommandTreeTest.java"
+  java -cp "$FULL_CP_NATIVE" in.potenfyr.authcore.command.NativeCommandTreeTest
+fi
 # The stub AuthCoreServer must shadow the real one. On Git Bash, running from OUT
 # avoids a Windows drive-letter classpath entry being rewritten by MSYS at launch.
 if command -v cygpath >/dev/null 2>&1; then
@@ -152,9 +106,10 @@ else
 fi
 
 # Dialogs exist from 1.21.6. Forge and NeoForge cannot bootstrap the registries without their loader.
-case "$MAIN_CLASSES" in
-  *-fabric/build/classes/java/main)
-    if [ -f "$MAIN_CLASSES/in/potenfyr/authcore/models/Lobby\$AuthNotice.class" ]; then
+case "$VARIANT" in
+  *-fabric)
+    notice='in/potenfyr/authcore/models/Lobby$AuthNotice.class'
+    if [ -f "$MAIN_CLASSES/$notice" ] || { [ -f "$MAIN_CLASSES" ] && jar tf "$MAIN_CLASSES" | grep -Fxq "$notice"; }; then
       javac -encoding UTF-8 -cp "$FULL_CP_NATIVE" -d "$OUT_NATIVE" \
         "${SRC_TESTS%AuthCoreSecurityTests.java}DialogPrivacyTest.java"
       if command -v cygpath >/dev/null 2>&1; then
@@ -167,11 +122,14 @@ esac
 
 if [ "$RUN_MIGRATION" = "1" ]; then
   echo "== running AuthCoreMigrationTest =="
-  javac -encoding UTF-8 -cp "$FULL_CP_NATIVE" -d "$OUT_NATIVE" "$SRC_MIGRATION"
+  javac -encoding UTF-8 -cp "$FULL_CP_NATIVE" -d "$OUT_NATIVE" "$SRC_MIGRATION" \
+    "${SRC_TESTS%AuthCoreSecurityTests.java}../PermissionPreview.java" \
+    "${SRC_TESTS%AuthCoreSecurityTests.java}PermissionPreviewTest.java"
+  java -cp "$FULL_CP_NATIVE" PermissionPreviewTest
   if command -v cygpath >/dev/null 2>&1; then
-    (cd "$OUT" && java -cp ".;$CP_NATIVE" AuthCoreMigrationTest)
+    (cd "$OUT" && java "-Dauthcore.test.repo=$(cygpath -w "$REPO")" -cp ".;$CP_NATIVE" AuthCoreMigrationTest)
   else
-    java -cp "$FULL_CP_NATIVE" AuthCoreMigrationTest
+    java "-Dauthcore.test.repo=$REPO" -cp "$FULL_CP_NATIVE" AuthCoreMigrationTest
   fi
 fi
 

@@ -16,10 +16,10 @@
 
 [![Release](https://img.shields.io/github/v/release/PotenFYR-Studios/AuthCore?style=flat-square&display_name=release&labelColor=1c1e26&color=2ea043)](https://github.com/PotenFYR-Studios/AuthCore/releases/latest)
 [![CI Build](https://img.shields.io/github/actions/workflow/status/PotenFYR-Studios/AuthCore/ci.yml?style=flat-square&labelColor=1c1e26&color=2ea043)](https://github.com/PotenFYR-Studios/AuthCore/actions/workflows/ci.yml)
-[![Minecraft Versions](https://img.shields.io/badge/Minecraft-1.16.0%20%E2%86%92%2026.3-5865F2?style=flat-square&logo=minecraft&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-which-jar-do-i-need)
+[![Minecraft Versions](https://img.shields.io/badge/Minecraft-1.16.0%20%E2%86%92%2026.4.1%20experimental-5865F2?style=flat-square&logo=minecraft&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-which-jar-do-i-need)
 [![Loaders](https://img.shields.io/badge/Loaders-Fabric%20%7C%20Forge%20%7C%20NeoForge%20%7C%20Velocity-f97316?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-multi-version--multi-loader-compatibility)
 [![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-b07219?style=flat-square&logo=openjdk&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-building-from-source)
-[![Security Tests](https://img.shields.io/badge/Security%20Suite-357%20Checks%20Passed-2ea043?style=flat-square&logo=shield&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-security-testing)
+[![Security Tests](https://img.shields.io/badge/Security%20Suite-385%20Checks-2ea043?style=flat-square&logo=shield&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-security-testing)
 [![License: Apache-2.0 + Commons Clause](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Commons%20Clause-8b5cf6?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore/blob/master/LICENSE)
 
 <p align="center">
@@ -48,6 +48,8 @@
 <summary><b>Click to expand / collapse contents</b></summary>
 
 - [What Is AuthCore?](#-what-is-authcore)
+- [Changes in this checkout](#changes-in-this-checkout)
+- [Login modes and account migration](#login-modes-and-account-migration)
 - [✨ What's New in 1.0.3](#-whats-new-in-103)
 - [🚀 Quick Start in 5 Minutes](#-quick-start-in-5-minutes)
 - [📦 Which Jar Do I Need?](#-which-jar-do-i-need)
@@ -81,13 +83,47 @@
 AuthCore answers with one framework that:
 
 - **Authenticates players** with `/register` and `/login`, per-account passwords, TOTP 2FA, and email recovery, or automatically verifies premium accounts against Mojang session servers so legitimate players never type a password.
-- **Runs in both online-mode and offline-mode** (`allow-offline-players`): on an online-mode server, verified premium players auto-login while offline/cracked players authenticate with passwords; on offline-mode servers everyone gets full password protection.
+- **Online and offline servers** can use verified Java sessions. Choose a [login policy](#login-modes-and-account-migration) before admitting players.
 - **Defends the join path** with a 7-layer detection stack, risk-score captchas, brute-force lockouts, rate limits, honeypots, and CIDR IP rules.
 - **Scales**: O(1) UUID-keyed lookups, bounded caches, zero per-tick work, and no database queries on hot paths keep memory and CPU flat during join storms.
 
 Each released jar is dual-role: a native **Fabric / Forge / NeoForge** server mod *and* a **BungeeCord / Velocity** proxy plugin, with network-wide SSO over Redis. Players never install anything: AuthCore is 100% server-side.
 
 ---
+
+## Changes in this checkout
+
+These changes apply to builds from this checkout. Published 1.0.3 jars can have the same filename and different contents. Verify GitHub downloads against the `SHA256SUMS` file on the matching [release page](https://github.com/PotenFYR-Studios/AuthCore/releases) before deploying.
+
+| Area | What changed |
+|---|---|
+| Login | Strict online verification remains the default on online servers. Mixed access requires opt-in. Direct offline servers can accept passwords and verified Java sessions together. |
+| Registration | Optional invitations, registration limits by address, premium name reservation and short aliases. Type `/authcore invite <player>` while the player is in limbo. Approval lasts five minutes and ends on disconnect or successful registration. |
+| Credential changes | Registration and password changes wait for database confirmation. Failed resets preserve the current credential. Admin and panel resets end the session and clear resume credentials. A password change in progress is discarded if its owner disconnects or the credential changes. |
+| Staff access | LuckPerms receives live authentication contexts. Commands from players require an authenticated session for administration. Non-player sources must meet the configured vanilla permission level. |
+| Integrations | Optional Floodgate login, temporary Vanish during sign-in, observer-aware player lists, Carpet actor handling and an API for checking the active connection. |
+| Compatibility | Dedicated Java 25 builds for Minecraft 26.4.1 on Fabric, Forge and NeoForge. Command checks use the dispatcher signature for each build target. |
+
+## Login modes and account migration
+
+Set `online-mode` in `server.properties`. The authentication settings below belong under `session.authentication` in `config/authcore/session.conf`. Restart after changing the login policy.
+
+| Direct server | `online-mode` | Settings |
+|---|---|---|
+| Verified Java only | `true` | `online-mode-hybrid=false` |
+| Password accounts | `false` | `allow-offline-players=true`, `premium-auto-login=false` |
+| Password and verified Java accounts | `false` | `allow-offline-players=true`, `premium-auto-login=true` |
+| Online server with mixed access | `true` | `online-mode-hybrid=true`, `allow-offline-players=true`, `premium-auto-login=true`. Requires a compatible login hook and `enforce-secure-profile=false` in `server.properties`. |
+
+Keep proxy support disabled for direct connections. Run `/authcore validate` to check the current policy or preview `premium`, `hybrid` or `proxy`. Back up the world and accounts together before enabling `premium-real-uuid`. A UUID change can affect inventories, claims and permissions.
+
+* **Lobby commands** use exact allowlist entries. For a namespaced command such as `other:help`, add that full name if you intend to make it available before login. `/l` and `/reg` need `session.authentication.short-aliases=true`, a restart and unclaimed aliases.
+* **Bedrock** requires Geyser and Floodgate on a trusted deployment. The optional `floodgate-auto-login` path requires an unlinked player, a matching dot-prefixed name and an XUID-derived UUID. Linked players and existing password accounts receive no automatic grant.
+* **LuckPerms** can gate staff grants on `authcore:authenticated=true`. Use `authcore:online_account=true` for an authenticated Java session verified on this join. Integrations should check `AuthCoreApi.isAuthenticated(player)` and the relevant permission on every action. Use `AuthCoreApi.onSessionChange` to close menus on logout.
+* **Account migration** uses the offline [`PlayerEntryImporter`](src/main/java/in/potenfyr/authcore/util/PlayerEntryImporter.java) for PlayerEntryV1 SQLite, read-only MySQL or PostgreSQL sources and MongoDB JSON exports. The target is a stopped staging SQLite database. Preview first, resolve conflicts and review the permission mapping separately.
+* **Permission migration** uses a local LuckPerms export and the [read-only preview](test/PermissionPreview.java). Run `java -cp "test/security-libs/26.3-fabric/*" test/PermissionPreview.java permissions.json.gz legacy` after exporting the test libraries. Replace `legacy` with your original permission namespace. The preview reports grants, denies, shared targets and ambiguous contexts without applying changes.
+* **Mod integrations** should call `AuthCoreApi.register` and `deleteAccount` on the server thread. Registration checks the password policy and is disabled through this API when premium name reservation is active.
+* **Upgrade scripts** should set `AUTHCORE_IMPORT_SOURCE`, `AUTHCORE_IMPORT_USER` and `AUTHCORE_IMPORT_PASSWORD`. A rehearsal created with an earlier import ledger should be repeated on a fresh empty staging target. Existing imported passwords remain readable.
 
 ## ✨ What's New in 1.0.3
 
@@ -100,7 +136,7 @@ Each released jar is dual-role: a native **Fabric / Forge / NeoForge** server mo
 | **Stricter proxy sessions** | Malformed login messages and Redis session records never count as a login |
 | **Private logs** | Email addresses are kept out of the security log and mail failure messages |
 | **Safer lobby exit** | Players return to their exact saved position, and leaving the lobby no longer kills them |
-| **Minecraft 26.4.1** | Experimental build targets, not part of the release. The 26.1 – 26.3 jars do not load on 26.4 or later |
+| **Minecraft 26.4.1** | Separate [Fabric beta](https://modrinth.com/mod/authcore/version/DM4zA2nt) on Modrinth. The 26.1 – 26.3 jars do not load on 26.4 or later |
 
 > [!IMPORTANT]
 > 1.0.3 is updated in place, so an older 1.0.3 jar may be missing some of these changes. Download it again and compare it with `SHA256SUMS` on the [release page](https://github.com/PotenFYR-Studios/AuthCore/releases/latest). Upgrade steps and the full list are in the [changelog](changelogs/changelog.md).
@@ -121,8 +157,8 @@ graph LR
 2. **Install**: Drop the jar file directly into your server's `mods/` directory (or your proxy's `plugins/` directory).
 3. **Start the Server**: AuthCore boots out of the box with zero required configuration. An embedded SQLite database (`authCore-db.sqlite`) is automatically provisioned under `config/authcore/database/`.
 4. **First Join Experience**:
-   - **Premium Players**: Verified asynchronously against Mojang session servers with background retry resilience. Auto-logged in without requiring passwords.
-   - **Cracked / Offline Players**: Anchored inside the secure limbo lobby, prompted with interactive chat buttons or commands: `/register <password> <confirm>` or `/login <password>`.
+   - **Verified Java players** can sign in automatically when premium auto-login is enabled and the account policy permits it.
+   - **Password players** enter limbo and use `/register <password> <confirm>` or `/login <password>` when the selected policy allows offline accounts.
 5. **Administer**: Run `/authcore validate` to dry-run configuration integrity. For remote administration, enable the optional web panel (disabled by default) and reach it at `http://127.0.0.1:25570` with your access token.
 
 > [!NOTE]
@@ -147,12 +183,15 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 | `authcore-26.1-26.3-fabric-<v>.jar` | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
 | `authcore-26.1-26.3-forge-<v>.jar` | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
 | `authcore-26.1-26.3-neoforge-<v>.jar` | **26.1 – 26.3** | NeoForge | 25 | Official Mojang names |
+| `authcore-26.4.1-fabric-<v>.jar` | **26.4.1** | Fabric | 25 | Experimental |
+| `authcore-26.4.1-forge-<v>.jar` | **26.4.1** | Forge | 25 | Experimental |
+| `authcore-26.4.1-neoforge-<v>.jar` | **26.4.1** | NeoForge | 25 | Experimental |
 
 > [!NOTE]
-> **Every loader, every version it exists on, from 1.16 up** - with two Forge exceptions that are limits of old Forge itself, not of AuthCore: **Forge 1.16.x** cannot start on Java 17 (AuthCore requires Java 17 or newer), and **Forge 1.17.x** has no jar-in-jar support, so AuthCore's bundled libraries cannot load there. Use the Fabric jar on 1.16 / 1.17. NeoForge begins at 1.20.1.
+> Use Fabric on Minecraft 1.16 and 1.17. The first Forge target is 1.18.2. See the [loader matrix](test/README.md#matrix) for the versions covered by the test harness.
 
 > [!WARNING]
-> **Minecraft 26.4 and later:** no released jar supports it yet. Developers can [build the experimental 26.4.1 jars](#-building-from-source).
+> **Minecraft 26.4.1** requires a dedicated jar. Build the [experimental targets](#experimental-minecraft-2641) locally or check [Modrinth](https://modrinth.com/mod/authcore/versions) for published builds.
 
 > [!TIP]
 > **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). The Docker harness lists target endpoints. Loader availability alone does not verify AuthCore runtime compatibility.
@@ -229,11 +268,11 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 | **6. Farm Fingerprinting** | Detection of ≥3 distinct usernames connecting from identical IP within 5s | Distributed proxy rotators, mass alt farm coordination |
 | **7. Login Intelligence** | Device fingerprints, GeoIP country alerts, and strict 2FA attempt limits (5/min/IP) | Account takeovers, credential reuse, brute-force attacks |
 
-### Architectural Security Guarantees
+### Security controls
 - **Fail-Closed Defaults**: Proxy authentication mandates Redis synchronization; an empty `trusted-proxies` list automatically turns off insecure proxy ingestion.
-- **Cryptographic Independence**: No hardcoded keys exist in the binary; attestation secrets are dynamically generated with high-entropy CSPRNG on first boot.
-- **State Integrity & Memory Protection**: All detection and IP tracking maps have enforced cardinality bounds and auto-cleanse on tick to thwart memory-exhaustion attacks.
-- **No Single Point of Failure**: Each defense layer executes independently; even if an attacker bypasses client branding checks, packet timing and behavioral analysis remain active.
+- **Attestation keys** are generated on first boot. Back up the key material securely when moving the server.
+- **Rate limits** track repeated requests and expire old entries.
+- **Lobby restrictions** apply at the packet and command dispatcher layers. Test both with your modpack.
 
 ---
 
@@ -247,30 +286,31 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 | `/login` | `/login <password> [<2fa>]` | Authenticate the account and exit the limbo lobby |
 | `/account` | `/account logout` · `set-password <new>` · `codes` | Manage active sessions, update password, or generate one-time recovery codes |
 | `/account` | `/account email <address>` · `nickname <name>` | Configure password recovery email or set localized display nickname |
-| `/account` | `/account set-mode online\|offline` | Toggle player's authentication mode between automatic Mojang login and password login |
+| `/account` | `/account set-mode online\|offline confirm` | Toggle player's authentication mode between automatic Mojang login and password login |
 | `/account` | `/account recover <email> [<code> <new-password>]` | Self-service password recovery via one-time SMTP email verification |
-| `/account` | `/account unregister` | Permanently wipe account credentials (subject to server policies) |
+| `/account` | `/account unregister confirm` | Permanently wipe account credentials (subject to server policies) |
 | `/discord` | `/discord link` · `/discord unlink` | Generate Discord account link code to synchronize with DiscordSRV or panel |
 
 ### Admin Commands
 
-> Access requires Minecraft OP level 3+, LuckPerms permission node, or server console execution. Every command's permission node and OP level is configurable in `commands.conf`.
+> Players must authenticate first. Configure the permission node and fallback operator level per command in `commands.conf`. An explicit LuckPerms denial takes precedence. Console and other non-player sources use the configured permission level.
 
 | Command | Syntax & Usage | Purpose |
 |:---|:---|:---|
 | `/authcore reload` | `/authcore reload` | Hot-reload all split configuration blocks and locale files |
-| `/authcore validate` | `/authcore validate` | Perform dry-run validation of configuration files and database connections |
-| `/authcore compat` | `/authcore compat` | Generate system report: loader environment, config versions, DiscordSRV/InteractiveChat status |
+| `/authcore validate` | `/authcore validate [premium\|hybrid\|proxy]` | Perform dry-run validation of configuration files and database connections |
+| `/authcore compat` | `/authcore compat` | Check loader and optional integration status, including LuckPerms, Floodgate, Vanish and Carpet |
 | `/authcore import` | `/authcore import authme <file>` | Import legacy AuthMe SQLite database (non-destructive; legacy hashes auto-upgrade on login) |
-| `/authcore whois` | `/authcore whois <player>` | Inspect detailed account state: UUID, registration date, IP, 2FA status, last mode |
+| `/authcore whois` | `/authcore whois <player>` | Inspect detailed account state: UUID, registration date, 2FA status and last mode |
 | `/authcore history` | `/authcore history <player>` | Inspect player's recent 10 login attempts with calculated risk scores and GeoIP data |
-| `/authcore list` | `/authcore list players` · `list online/offline-players` | Query database-backed player accounts with filtering |
-| `/authcore destroy-session` | `/authcore destroy-session <player>` | Invalidate an active session across all network instances and kick the player |
-| `/authcore set-password` | `/authcore set-password <player> <new>` *(alias: `resetpw`)* | Administratively reset a player's password |
-| `/authcore set-mode` | `/authcore set-mode online\|offline <player>` | Override an account's authentication mode |
-| `/authcore delete` | `/authcore delete player <player>` | Delete an account and purge records from the database |
+| `/authcore list` | `/authcore list players [page]` or `online-players`, `offline-players`, `sessions` | List accounts by mode or authenticated sessions, 20 per page |
+| `/authcore invite` | `/authcore invite <player>` | Approve one registration for the current connection for five minutes |
+| `/authcore destroy-session` | `/authcore destroy-session <player>` | End the local session, clear resume credentials and request Redis session and SSO removal |
+| `/authcore set-password` | `/authcore set-password <player> <new>` *(alias: `resetpw`)* | Reset a password and end the session after the new credential is saved |
+| `/authcore set-mode` | `/authcore set-mode online\|offline <player> confirm` | Override an account's authentication mode |
+| `/authcore delete` | `/authcore delete player <player> confirm` | Delete an account and purge records from the database |
 | `/authcore set-spawn` | `/authcore set-spawn limbo <x> <y> <z>` | Set exact world coordinates for the unauthenticated limbo lobby |
-| `/authcore backup` | `/authcore backup` · `export` | Trigger immediate database snapshot backup or export full JSON dump |
+| `/authcore backup` | `/authcore backup` · `export` | Create a SQLite snapshot or export user metadata as JSON. The JSON omits credentials and cannot restore a login database |
 | `/authcore maintenance` | `/authcore maintenance on\|off` | Toggle maintenance mode to restrict server access to administrators |
 | `/authcore map-image` | `map-image show\|clear <player>` · `map-image qr <player> <text>` · `map-image captcha <player>` · `map-image captcha-verify <player> <code>` | Give a player a map showing a rendered 128x128 image (test pattern, a generated QR code, or a captcha code) and take it back; cleanup is automatic on logout/crash. Enabled by default (`lobby.map-image`) |
 | `/authcore simulate` | `/authcore simulate` | Run the built-in self-test / simulation suite inside the live server (21 checks: hashing, live DB, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, map give/take lifecycle, map content/QR/captcha, crash-snapshot serialization). **Owner-only and disabled by default** (`commands.admin.simulate`) |
@@ -279,7 +319,7 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 
 ## ⚙️ Configuration
 
-AuthCore generates all configuration files inside `config/authcore/`. The architecture utilizes **one file per configuration domain**, guaranteeing clean version control diffs and zero credential leakage into gameplay configs:
+AuthCore stores separate configuration files in `config/authcore/`. Keep the directory private because it can contain service credentials, backups and personal data.
 
 | Configuration File | Domain Scope | Primary Settings |
 |:---|:---|:---|
@@ -431,13 +471,9 @@ auth-server=lobby
 
 ## ⚡ Performance
 
-Engineered from inception to scale to **500,000+ registered accounts** and **thousands of concurrent logins** without thread contention or memory spikes:
+Account lookups use a UUID cache and a case-insensitive name index. A cache miss can require a database query. A single writer coalesces ordinary account updates. Registration and password resets wait for the database transaction. On a remote database, measure the latency of those operations before deployment.
 
-- **O(1) Lockless User Resolvers**: Hot path events (packet interception, movement checks, inventory clicks, and chat events) resolve the player in O(1) time through a UUID-keyed `ConcurrentHashMap` (`User.getUser(player)`). Zero string allocations and zero database queries occur on hot paths.
-- **Concurrency Without Deadlocks**: Thread-safe canonical in-memory user cache guarantees exactly one `User` instance exists per account. Cache-miss database fetches serialize under fine-grained locks; background I/O operations execute on a bounded daemon pool.
-- **Flat Memory Curves & Throttled Packets**: User activity timestamps update at most once per minute rather than per packet. Limbo position corrections enforce a minimum interval, preventing position packet flooding and eliminating camera screen jitter.
-- **Zero Per-Tick Workload**: The plugin conducts no tick-based polling loops. All lifecycle logic is strictly event-driven upon network packet, join, login, or disconnect triggers.
-- **High-Speed Cache Optimization**: SQLite operates in `WAL` journal mode with `synchronous=NORMAL` and tuned page caches. MySQL and PostgreSQL utilize connection pools with automatic query preparation.
+The server tick handles scheduled work such as reminders and expiry. Login verification uses the I/O pool with up to four concurrent password checks. Size memory for the selected password algorithm as well as the game and other mods.
 
 ### 🪶 Low-Resource Servers (≤ 250 MB RAM / 1 Core)
 
@@ -478,7 +514,7 @@ src/
 
 - **Loader Independence**: Thin entrypoints (`FabricEntry`, `ForgeEntry`, `NeoForgeEntry`) bridge native loader hooks into AuthCore's universal engine.
 - **Unobfuscated 26.x Compatibility**: The 26.x jars use official Mojang names and need no remapping. They stop before 26.4, which replaced the login protocol; 26.4.1 has its own experimental build target.
-- **Non-Invasive Mixins**: Mixins touch only login and authentication network stages, ensuring zero incompatibilities with performance optimization mods including **Lithium, C2ME, Krypton, ModernFix, FerriteCore**, and **Spark**.
+- **Compatibility checks** cover login, commands, lobby movement, inventories and portal travel. Test your combination of mods and server settings before rollout.
 
 ---
 
@@ -509,31 +545,33 @@ Gradle toolchains auto-provision **JDK 17, 21, and 25** (one per version group),
 
 ### Experimental: Minecraft 26.4.1
 
-These targets are opt-in and not part of the release. They compile and pass the standalone tests, but have not been run on a real server.
+These targets are opt-in and not part of the release. The dedicated Fabric, Forge and NeoForge jars require Java 25.
 
 ```bash
-./gradlew -Pinclude2641 --configure-on-demand :26.4.1-fabric:build   # or -forge / -neoforge
+./gradlew -Pinclude2641 --configure-on-demand :26.4.1-fabric:collectJar :26.4.1-forge:collectJar :26.4.1-neoforge:collectJar
 
 # After building all three loaders (requires Docker)
 test/docker/run-tests.sh --groups 26.4.1
 ```
 
 - **Built against**: Fabric Loader 0.20.1 with Fabric API 0.170.1, Forge 68.0.2 and NeoForge 26.4.1.7-beta.
-- **No premium auto-login on offline-mode servers**: 26.4 changed the login protocol. Use online mode to verify premium players; accounts that need verification stay locked otherwise.
+- Direct mixed login uses the vanilla 26.4.1 session exchange for premium claims. If verification fails, vanilla rejects the connection. Offline UUIDs follow the password path when allowed.
 
 ---
 
 ## 🧪 Security Testing
 
-AuthCore features an autonomous security testing harness located in [`test/`](test/) with **357 automated logic and security checks**, 18 config-migration checks, dedicated session-state and privacy tests, plus a 21-check in-mod simulation suite:
+The [test harness](test/README.md) runs 385 logic and security assertions and 86 migration and localization assertions with `--migration`. It also checks dispatcher bindings, session state, credential privacy and permission mapping. The in-server simulation runs 21 checks. The rebuilt Fabric 26.4.1 jar passed all 21 on isolated servers with both `online-mode` settings. The earlier Docker matrix used different jars.
 
 ```bash
-# Compile and execute the full security test suite
-./gradlew buildAll
-test/run-security-tests.sh
+# Select a JDK for the target. These examples use Java 25.
+bash test/run-security-tests.sh 26.3-fabric --migration
+bash test/run-security-tests.sh 26.4.1-fabric --migration
+bash test/run-security-tests.sh 26.4.1-forge --migration
+bash test/run-security-tests.sh 26.4.1-neoforge --migration
 
-# Run end-to-end local validation (compile + security suite + Docker host smoke tests)
-./gradlew testAll
+# Build the 11 range jars and three dedicated 26.4.1 jars.
+./gradlew -Pinclude2641 collectJars
 ```
 
 Audited components include:
@@ -542,14 +580,14 @@ Audited components include:
 - **Exploit & Abuse Defenses**: Captcha state machine lifecycle, SMTP token expiry, camera look-pattern variance, and bot farm concurrency detection.
 - **Proxy Security**: Trusted-proxy source validation, spoofed-forwarding rejection, fail-closed empty trust lists, and a client-spoofing guard on the interop plugin-message channels.
 - **Session State & Privacy**: Session expiry and malformed-message rejection, plus checks that passwords, 2FA secrets and email addresses stay out of prompts, login history and logs.
-- **Migration Engine**: Automated checks validating legacy single-file to split-configuration migrations.
+- **Migration tests** cover PlayerEntryV1 imports, replay, transaction rollback, credential changes, snapshots and split configuration upgrades.
 - **Map images (new)**: palette discovery, map-data round-trip, locked-map behaviour, the give/take lifecycle (death, offhand, crash recovery, rate limits), an in-mod QR encoder verified against two independent decoders, captcha single-use/expiry/attempt limits, and the input bounds of every entry point. The map-content path is pure computation over bounded inputs - no file, network, process or reflection access and no client-controlled input - so it adds no RCE or bypass surface; QR payloads are never logged.
 
 ---
 
 ## 🐳 Docker Verification (Host Tests)
 
-To guarantee flawless runtime stability, our test harness boots every range jar across real Minecraft server containers in parallel using official **Eclipse Temurin** JRE images:
+The Docker harness boots selected Minecraft server versions in Eclipse Temurin containers. Use a disposable environment. The tests accept the Minecraft EULA and download server dependencies.
 
 ```bash
 # Execute smoke matrix across all loader targets
@@ -566,13 +604,13 @@ test/docker/run-tests.sh --loaders forge --all      # every Forge endpoint
 ```
 
 Each automated test validates:
-1. Clean server startup with **0 errors and 0 severe warnings**.
+1. Server startup and log checks for unexpected errors and warnings.
 2. Banner accuracy (compiled version string, target loader, and Java runtime).
 3. Admin console command execution (`/authcore validate`, `/authcore reload`, `/authcore backup`).
 4. Configuration generation, SQLite database initialization, and network port binding.
 5. The in-mod simulation suite (**21/21 checks**): hashing, live database, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, the map give/take lifecycle, map content/QR/captcha and crash-snapshot serialization.
 
-The full matrix (`--all`) covers **31 (version, loader) combinations**: Fabric 1.16.5/1.17.1/1.18.2/1.19.2/1.19.4/1.20.1/1.20.6/1.21.1/1.21.11/26.1.2/26.2/26.3, Forge 1.18.2/1.19.2/1.19.4/1.20.1/1.20.2/1.20.4/1.20.6/1.21.1/1.21.5/1.21.11/26.1.2/26.2/26.3 and NeoForge 1.20.6/1.21.1/1.21.11/26.1.2/26.2/26.3. Two SKIPs are genuine platform limits, not harness gaps: Forge 1.16.5 cannot start on Java 17, and Forge 1.17.1 has no jar-in-jar support for the bundled libraries.
+The range matrix covers 31 combinations. Running `--groups 26.4.1` separately adds three experimental combinations. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
 
 ---
 
@@ -601,7 +639,7 @@ Detailed documentation guides are hosted at [https://docs.potenfyr.in/repo/authc
 <details>
 <summary><b>Can offline and premium players both play on an online-mode server?</b></summary>
 <br>
-Yes. AuthCore features a built-in hybrid mode. On online-mode servers, ensure <code>enable-secure-profile=false</code> in <code>server.properties</code> so clients without Mojang chat signatures can connect. With <code>allow-offline-players = true</code> (the default, in <code>session.conf</code>), both cracked and premium players can connect. Premium players auto-authenticate via async Mojang verification, while cracked players authenticate with passwords.
+On this branch, direct online servers must set <code>session.authentication.online-mode-hybrid=true</code> and <code>allow-offline-players=true</code> for mixed access. This needs a compatible login hook and <code>enforce-secure-profile=false</code>. Existing mixed servers must opt in before upgrading. On direct <code>online-mode=false</code> servers use <code>premium-auto-login=true</code> and disable proxy support.
 </details>
 
 <details>
@@ -613,13 +651,13 @@ Yes. Private and loopback IP addresses (<code>127.0.0.1</code>, <code>10.x.x.x</
 <details>
 <summary><b>Are there known incompatibilities with other mods?</b></summary>
 <br>
-None known. AuthCore has been extensively tested against performance optimization and utility mods including <b>C2ME, Chunky, Lithium, Krypton, Ledger, ModernFix, FerriteCore</b>, and <b>Spark</b>.
+Run <code>/authcore compat</code> and rehearse your modpack on an isolated server. Check Vanish visibility during login and after logout, Carpet actors and staff permissions. On 26.4.1, the shared command parser can display a command even if execution is denied.
 </details>
 
 <details>
 <summary><b>Can multiple servers share a single player credentials database?</b></summary>
 <br>
-Yes. Configure a shared MySQL or PostgreSQL database in <code>database.conf</code>, and activate Redis in <code>session.conf</code> for network-wide SSO session syncing and the cross-server security event bus.
+Yes. Configure shared MySQL or PostgreSQL in <code>database.conf</code>. For optional single sign-on, enable <code>database.redis.enabled</code> in <code>database.conf</code> and <code>session.sso.enabled</code> in <code>session.conf</code>. Verify the trust policy and Redis availability on every backend.
 </details>
 
 <details>
@@ -639,7 +677,7 @@ No. AuthCore operates 100% server-side. Players connect using vanilla Minecraft 
 - [x] **Enterprise Storage**: High-performance SQLite (WAL), MySQL, PostgreSQL, and Redis SSO event buses.
 - [x] **Browser Web Panel**: Token-authenticated REST administration interface with live metrics.
 - [x] **Proxy Parity**: Legacy BungeeCord / Velocity forwarding with trusted-source validation, a working `AUTH_CHANGED` proxy bridge on both proxies, and fail-closed enforcement.
-- [x] **Automated Test Rigor**: 357 automated logic and security checks, a 21-check in-mod simulation suite, and a 31-endpoint parallel Docker matrix.
+- [x] **Automated tests** cover security, migrations, credential privacy, in-server simulation and the [loader matrix](test/README.md#matrix).
 - [x] **Split Configuration Architecture**: Separate domain configs (`lobby.conf`, `session.conf`, `database.conf`) with automatic legacy migration.
 
 ---

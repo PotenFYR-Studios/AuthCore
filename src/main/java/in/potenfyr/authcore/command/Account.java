@@ -5,7 +5,7 @@ import in.potenfyr.authcore.network.Webhook;
 import in.potenfyr.authcore.security.SecurityLog;
 
 import static com.mojang.brigadier.arguments.StringArgumentType.getString;
-import static net.minecraft.commands.Commands.argument;
+import static in.potenfyr.authcore.command.CommandTree.argument;
 import static net.minecraft.commands.Commands.literal;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -51,20 +51,20 @@ public class Account {
   public static void load(CommandDispatcher<CommandSourceStack> dispatcher) {
     var root = dispatcher.register(
         literal("account")
-            .requires(CommandVisibility::canUseAccount)
+            .requires(CommandTree.require(CommandVisibility::canUseAccount))
             .then(
                 literal("logout")
-                    .requires(CommandVisibility::canLogout)
+                    .requires(CommandTree.require(CommandVisibility::canLogout))
                     .executes(ctx -> logoutCommand(ctx.getSource())))
             .then(
                 literal("unregister")
-                    .requires(CommandVisibility::canUnregister)
-                    .executes(ctx -> unregisterCommand(ctx.getSource())))
+                    .requires(CommandTree.require(CommandVisibility::canUnregister))
+                    .then(literal("confirm").executes(ctx -> unregisterCommand(ctx.getSource()))))
             .then(
                 literal("set-password")
                     .then(
                         argument("new-password", StringArgumentType.string())
-                            .requires(CommandVisibility::canChangePassword)
+                            .requires(CommandTree.require(CommandVisibility::canChangePassword))
                             .executes(
                                 ctx ->
                                     setPasswordCommand(
@@ -73,21 +73,21 @@ public class Account {
                 literal("set-mode")
                     .then(
                         literal("online")
-                            .requires(CommandVisibility::canSetModeOnline)
-                            .executes(ctx -> setOnlineModeCommand(ctx.getSource())))
+                            .requires(CommandTree.require(CommandVisibility::canSetModeOnline))
+                            .then(literal("confirm").executes(ctx -> setOnlineModeCommand(ctx.getSource()))))
                     .then(
                         literal("offline")
-                            .requires(CommandVisibility::canSetModeOffline)
-                            .executes(ctx -> setOfflineModeCommand(ctx.getSource()))))
+                            .requires(CommandTree.require(CommandVisibility::canSetModeOffline))
+                            .then(literal("confirm").executes(ctx -> setOfflineModeCommand(ctx.getSource())))))
             .then(
                 literal("codes")
-                    .requires(CommandVisibility::canViewRecoveryCodes)
+                    .requires(CommandTree.require(CommandVisibility::canViewRecoveryCodes))
                     .executes(ctx -> recoveryCodesCommand(ctx.getSource())))
             .then(
                 literal("email")
                     .then(
                         argument("address", StringArgumentType.string())
-                            .requires(CommandVisibility::canSetEmail)
+                            .requires(CommandTree.require(CommandVisibility::canSetEmail))
                             .executes(
                                 ctx ->
                                     setEmailCommand(
@@ -97,7 +97,7 @@ public class Account {
                 literal("nickname")
                     .then(
                         argument("name", StringArgumentType.string())
-                            .requires(CommandVisibility::canSetNickname)
+                            .requires(CommandTree.require(CommandVisibility::canSetNickname))
                             .executes(
                                 ctx ->
                                     setNicknameCommand(
@@ -107,7 +107,7 @@ public class Account {
                 literal("recover")
                     .then(
                         argument("email", StringArgumentType.string())
-                            .requires(CommandVisibility::canRecover)
+                            .requires(CommandTree.require(CommandVisibility::canRecover))
                             .executes(
                                 ctx ->
                                     recoveryRequestCommand(
@@ -344,28 +344,15 @@ public class Account {
             1, player.connection, AuthCoreServer.messages.promptUserRecoveryInvalid);
       }
 
-      if (StringUtils.isBlank(newPassword))
-        return AuthCoreServer.LOGGER.toUser(
-            0, player.connection, AuthCoreServer.messages.promptUserPasswordIsBlank);
-
-      // Validate against the password policy (message shown to the player on failure)
-      if (!in.potenfyr.authcore.security.Security.Password.check(player, newPassword)) return 0;
-
       // Same password-history rules as /account set-password: the recovery flow must not be a way
       // around history-size (reusing a previous password).
-      if (user.isPasswordInHistory(newPassword))
+      if ((!AuthCoreServer.config.passwordRules.allowReuse
+              && Encrypter.verify(newPassword, user.password, user.passwordEncryption))
+          || user.isPasswordInHistory(newPassword))
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserDuplicatePassword);
-      user.recordPasswordHistory();
-      String previousHash = user.password;
-      String previousAlgo = user.passwordEncryption;
-      user.passwordEncryption = in.potenfyr.authcore.security.Encrypter.newCredentialAlgorithm(AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
-      user.password = in.potenfyr.authcore.security.Encrypter.hash(user.passwordEncryption, newPassword);
-      if (user.password == null) {
-        // Never leave the account without its credentials because hashing failed: the old code
-        // nulled the algorithm and left password=null - i.e. silently UNREGISTERED the account.
-        user.password = previousHash;
-        user.passwordEncryption = previousAlgo;
+      String algorithm = Encrypter.newCredentialAlgorithm(AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
+      if (!user.replacePassword(user.password, algorithm, Encrypter.hash(algorithm, newPassword), false)) {
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserPasswordIsBlank);
       }
@@ -375,10 +362,8 @@ public class Account {
       if (user.lockUntilMs != 0) user.lockUntilMs = 0; // the email proved ownership
       user.authSecret = null; // 2FA secret must be re-set up after recovery
       user.recoveryCodes = null; // tied to the old 2FA setup
-      user.sessionTokenHash = null; // any companion session token from before is void
       user.mfaVerified = false;
       in.potenfyr.authcore.security.Security.TOTPManager.clearReplayHistory(user.uuid);
-      in.potenfyr.authcore.network.RedisManager.removeSession(user.uuid);
       user.update("Password recovered via email");
 
       in.potenfyr.authcore.security.SecurityLog.log(
@@ -541,6 +526,8 @@ public class Account {
       // to flip the authentication mode of the account.
       if (!sensitiveStepUp(user, player, "/account set-mode online")) return 0;
 
+      if (!user.canChangeMode(player, true))
+        return AuthCoreServer.LOGGER.toUser(0, player.connection, AuthCoreServer.messages.promptModeProof);
       in.potenfyr.authcore.security.SecurityLog.log(
           "MODE_SET_ONLINE", username + " switched their account to online-mode");
 
@@ -586,19 +573,14 @@ public class Account {
 
       if (!sensitiveStepUp(user, player, "/account set-mode offline")) return 0;
 
+      if (!user.canChangeMode(player, false))
+        return AuthCoreServer.LOGGER.toUser(0, player.connection, AuthCoreServer.messages.promptModeProof);
       in.potenfyr.authcore.security.SecurityLog.log(
           "MODE_SET_OFFLINE", username + " switched their account to offline-mode");
 
-      // Offline-mode accounts authenticate with a password. A player who already registered
-      // one keeps it (they just log in with it); only auto-login accounts with a null
-      // password are asked to register a new one.
-      boolean hadPassword = !StringUtils.isBlank(user.password);
       user.isPremium = false;
       user.update("Player Mode -> Offline-mode");
-      user.logout(
-          hadPassword
-              ? AuthCoreServer.messages.promptUserModeSetToOfflineLogin
-              : AuthCoreServer.messages.promptUserModeSetToOffline);
+      user.logout(AuthCoreServer.messages.promptUserModeSetToOfflineLogin);
 
       return 1;
     } catch (Exception err) {
@@ -707,22 +689,19 @@ public class Account {
             Runnable apply =
                 () -> {
                   try {
+                    if (user.player.get() != target || !user.isAuthenticated.get()
+                        || !user.passwordProvenOn(target.connection)) return;
                     if (result == 1) {
                       AuthCoreServer.LOGGER.toUser(
                           1, target.connection, AuthCoreServer.messages.promptUserDuplicatePassword);
                       return;
                     }
-                    if (result == 2 || !java.util.Objects.equals(user.password, currentHash)) {
+                    if (result == 2 || !user.replacePassword(currentHash, newAlgo, newHash, false)) {
                       // hashing failed, or the password changed meanwhile - never half-apply
                       AuthCoreServer.LOGGER.toUser(
                           1, target.connection, AuthCoreServer.messages.promptUserPasswordIsBlank);
                       return;
                     }
-                    // Keep the current password in the history before replacing it.
-                    user.recordPasswordHistory();
-                    user.passwordEncryption = newAlgo;
-                    user.password = newHash;
-                    user.update("Password Change");
                     in.potenfyr.authcore.security.AuthIntelligence.recordPasswordChange(
                         user, target.getIpAddress());
                     AuthCoreServer.LOGGER.debug(

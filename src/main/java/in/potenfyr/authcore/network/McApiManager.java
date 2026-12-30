@@ -39,6 +39,34 @@ public final class McApiManager {
           .followRedirects(HttpClient.Redirect.NEVER)
           .build();
 
+  public enum NameStatus {
+    AVAILABLE, RESERVED, UNAVAILABLE;
+
+    public static NameStatus fromStatus(int code) {
+      return switch (code) {
+        case 404 -> AVAILABLE;
+        case 200 -> RESERVED;
+        default -> UNAVAILABLE;
+      };
+    }
+  }
+
+  /** Registration policy only. This can never authenticate a session. Run on the IO pool. */
+  public static NameStatus checkJavaName(String name) {
+    if (name == null || !name.matches("[A-Za-z0-9_]{1,16}")) return NameStatus.UNAVAILABLE;
+    try {
+      var request = HttpRequest.newBuilder(URI.create(
+          "https://api.minecraftservices.com/minecraft/profile/lookup/name/" + name))
+          .timeout(Duration.ofSeconds(5)).build();
+      return NameStatus.fromStatus(HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+    } catch (java.io.IOException | RuntimeException unavailable) {
+      // Never interpret a failed request as a missing profile.
+    }
+    return NameStatus.UNAVAILABLE;
+  }
+
   /** Gson instance for JSON parsing. */
   private static final Gson GSON = new Gson();
 
@@ -213,17 +241,30 @@ public final class McApiManager {
    * @return {@code true} if the player is a Bedrock player
    */
   public static boolean isBedrockPlayer(UUID uuid) {
-    if (!in.potenfyr.authcore.compat.Compat.isModLoaded("floodgate")) return false;
+    return floodgatePlayer(uuid) != null;
+  }
 
+  private static Object floodgatePlayer(UUID uuid) {
+    if (!in.potenfyr.authcore.compat.Compat.isModLoaded("floodgate")) return null;
     try {
       Class<?> apiClass = Class.forName("org.geysermc.floodgate.api.FloodgateApi");
       Object api = apiClass.getMethod("getInstance").invoke(null);
+      return api == null ? null : apiClass.getMethod("getPlayer", UUID.class).invoke(api, uuid);
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+      return null;
+    }
+  }
 
-      if (api == null) return false;
-      Object player = apiClass.getMethod("getPlayer", UUID.class).invoke(api, uuid);
-
-      return player != null;
-    } catch (Exception e) {
+  public static boolean trustedFloodgate(UUID uuid, String name) {
+    Object player = floodgatePlayer(uuid);
+    if (player == null || !name.startsWith(".")) return false;
+    try {
+      Class<?> type = Class.forName("org.geysermc.floodgate.api.player.FloodgatePlayer");
+      return Boolean.FALSE.equals(type.getMethod("isLinked").invoke(player))
+          && name.equals(type.getMethod("getCorrectUsername").invoke(player))
+          && uuid.equals(type.getMethod("getCorrectUniqueId").invoke(player))
+          && uuid.equals(new UUID(0, Long.parseUnsignedLong((String) type.getMethod("getXuid").invoke(player))));
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
       return false;
     }
   }
@@ -301,16 +342,17 @@ public final class McApiManager {
     private PermissionUtil() {}
 
     private static synchronized boolean isLuckPermsLoaded() {
-      if (lpLoaded != null) return lpLoaded;
+      if (lpLoaded == null) lpLoaded = in.potenfyr.authcore.compat.Compat.isModLoaded("luckperms");
+      return lpLoaded && LuckPermsBridge.available();
+    }
 
-      // The LuckPermsBridge class is only classloaded when the mod is present - with the "&&"
-      // short-circuit, servers without LuckPerms never even initialise it (every reference to a
-      // LuckPerms API type inside PermissionUtil itself made whole-class verification fail on
-      // servers without the mod: net.luckperms.api.node.Node could not be loaded while verifying
-      // this class, and the very first command parse then crashed the server tick).
-      lpLoaded =
-          in.potenfyr.authcore.compat.Compat.isModLoaded("luckperms") && LuckPermsBridge.available();
-      return lpLoaded;
+    public static void refreshContexts(ServerPlayer player) {
+      if (isLuckPermsLoaded()) LuckPermsBridge.refresh(player);
+    }
+
+    public static synchronized void stopContexts() {
+      if (Boolean.TRUE.equals(lpLoaded)) LuckPermsBridge.stop();
+      lpLoaded = null;
     }
 
     /**
@@ -430,37 +472,36 @@ public final class McApiManager {
     /**
      * Combined permission check: LuckPerms node OR vanilla OP level.
      *
-     * <p>A source with no player attached (the console, a command block) is allowed so server
-     * owners can manage AuthCore from the console. A player context whose accessor did not resolve
-     * on this mapping era must NOT become console access - so the console decision is based on the
-     * SAME multi-candidate accessors {@link #resolvePlayer} uses (their names differ between the
-     * Mojang-mapped, SRG and intermediary runtimes; using a single Mojang name such as
-     * {@code getEntity} would deny the console on every production runtime).
+     * <p>Non-player sources must meet the configured vanilla permission level. An unreadable
+     * source must never inherit console privileges.
      */
     public static boolean hasForSource(Object ctx, String node, int level) {
       Object source = ctx;
       if (ctx instanceof CommandContext<?> context) source = context.getSource();
 
-      ServerPlayer player = resolvePlayer(ctx);
-      if (player != null) {
+      if (!(source instanceof net.minecraft.commands.CommandSourceStack stack)) return false;
+      try {
+        var entity = stack.getEntity();
+        if (!(entity instanceof ServerPlayer player))
+          return Boolean.TRUE.equals(sourceHasLevel(stack, level));
         // LuckPerms node first, then the era-exact source-level OP check (preferred: direct,
         // remapped call), then the legacy player-level reflection as a last resort.
-        if (hasNode(player, node)) return true;
+        if (!in.potenfyr.authcore.api.AuthCoreApi.isAuthenticated(player)) return false;
+        Boolean decision = nodeDecision(player, node);
+        if (decision != null) return decision;
         Boolean fromSource = sourceHasLevel(source, level);
         if (fromSource != null) return fromSource.booleanValue();
         return hasLevel(player, level);
+      } catch (RuntimeException | LinkageError unavailable) {
+        return false;
       }
-
-      // No entity attached: the console (or a command block / function). The console must keep
-      // working; the previous fail-open also fired for PLAYER sources when the reflection could
-      // not resolve them, which is exactly the escalation this replaces.
-      return source instanceof net.minecraft.commands.CommandSourceStack;
     }
 
     /** Combined permission check for a player. */
     public static boolean has(ServerPlayer player, String node, int level) {
       if (player == null) return false;
-      return hasNode(player, node) || hasLevel(player, level);
+      Boolean decision = nodeDecision(player, node);
+      return decision != null ? decision : hasLevel(player, level);
     }
 
     /**
@@ -547,8 +588,13 @@ public final class McApiManager {
 
     /** LuckPerms permission node check. */
     public static boolean hasNode(ServerPlayer player, String node) {
-      if (player == null || !isLuckPermsLoaded() || node == null || node.isBlank()) return false;
-      return LuckPermsBridge.hasNode(player.getUUID(), node);
+      return Boolean.TRUE.equals(nodeDecision(player, node));
+    }
+
+    private static Boolean nodeDecision(ServerPlayer player, String node) {
+      if (player == null || node == null || node.isBlank()) return null;
+      if (!isLuckPermsLoaded()) return Boolean.TRUE.equals(lpLoaded) ? Boolean.FALSE : null;
+      return LuckPermsBridge.nodeDecision(player.getUUID(), node);
     }
 
     /**
@@ -561,25 +607,45 @@ public final class McApiManager {
      */
     private static final class LuckPermsBridge {
 
-      private static final net.luckperms.api.LuckPerms API;
-
-      static {
-        net.luckperms.api.LuckPerms api = null;
-        try {
-          api = net.luckperms.api.LuckPermsProvider.get();
-        } catch (IllegalStateException | LinkageError err) {
-          // Not registered yet (or the API vanished) - treated as "LuckPerms unavailable".
-        }
-        API = api;
-      }
-
-      private LuckPermsBridge() {}
+      private static volatile net.luckperms.api.LuckPerms API;
+      private static final net.luckperms.api.context.ContextCalculator<ServerPlayer> CALCULATOR =
+          (player, consumer) -> {
+            consumer.accept("authcore:authenticated", Boolean.toString(in.potenfyr.authcore.api.AuthCoreApi.isAuthenticated(player)));
+            consumer.accept("authcore:online_account", Boolean.toString(in.potenfyr.authcore.api.AuthCoreApi.isVerifiedOnline(player)));
+          };
 
       static boolean available() {
-        return API != null;
+        if (API != null) return true;
+        try {
+          var api = net.luckperms.api.LuckPermsProvider.get();
+          api.getContextManager().registerCalculator(CALCULATOR);
+          API = api;
+          return true;
+        } catch (RuntimeException | LinkageError unavailable) {
+          return false;
+        }
       }
 
-      static boolean hasNode(java.util.UUID uuid, String node) {
+      static void refresh(ServerPlayer player) {
+        try {
+          API.getContextManager().signalContextUpdate(player);
+        } catch (RuntimeException | LinkageError err) {
+          AuthCoreServer.LOGGER.warn(false, "LuckPerms context refresh failed");
+        }
+      }
+
+      static void stop() {
+        if (API == null) return;
+        try {
+          API.getContextManager().unregisterCalculator(CALCULATOR);
+        } catch (RuntimeException | LinkageError unavailable) {
+          AuthCoreServer.LOGGER.warn(false, "LuckPerms stopped before AuthCore");
+        } finally {
+          API = null;
+        }
+      }
+
+      static Boolean nodeDecision(java.util.UUID uuid, String node) {
         try {
           net.luckperms.api.model.user.User user = API.getUserManager().getUser(uuid);
           if (user == null) return false;
@@ -588,7 +654,8 @@ public final class McApiManager {
               API.getContextManager().getQueryOptions(user).orElse(null);
           if (query == null) return false;
 
-          return user.getCachedData().getPermissionData(query).checkPermission(node).asBoolean();
+          var result = user.getCachedData().getPermissionData(query).checkPermission(node);
+          return result == net.luckperms.api.util.Tristate.UNDEFINED ? null : result.asBoolean();
         } catch (RuntimeException | LinkageError err) {
           return false;
         }

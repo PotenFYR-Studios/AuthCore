@@ -32,6 +32,93 @@ public final class CommandTree {
 
   private CommandTree() {}
 
+  /** Shared dispatcher guard for the version-specific performCommand signatures. */
+  public static boolean blockLobbyCommand(CommandSourceStack source, String command) {
+    ServerPlayer player = in.potenfyr.authcore.network.McApiManager.PermissionUtil.resolvePlayer(source);
+    if (player == null) return false;
+    in.potenfyr.authcore.security.ClientGuard.recordChat(player, true);
+    if (in.potenfyr.authcore.models.Lobby.users.isEmpty()) return false;
+    User user = User.getUser(player);
+    if (user == null || !user.isInLobby.get()
+        || in.potenfyr.authcore.security.Security.isCommandAllowedInLobby(user, command)) return false;
+    AuthCoreServer.LOGGER.violation(false, user, player.connection,
+        AuthCoreServer.messages.promptUserCommandExecutionNotAllowed,
+        in.potenfyr.authcore.security.Security.commandLabel(command));
+    return true;
+  }
+
+  // 26.4 validates predicates as soon as a builder receives them. Carry the source rule
+  // through the private staging tree until we can attach it to the executor.
+  static Predicate<CommandSourceStack> require(Predicate<CommandSourceStack> rule) {
+    /*? if >= 26.4 {*/
+    /*return new net.minecraft.server.permissions.PermissionProviderCheck<>(new SourceRule(rule));
+    *//*?} else {*/
+    return rule;
+    /*?}*/
+  }
+
+  /*? if >= 26.4 {*/
+  /*private record SourceRule(Predicate<CommandSourceStack> rule)
+      implements net.minecraft.server.permissions.PermissionCheck {
+    public boolean check(net.minecraft.server.permissions.PermissionSet permissions) {
+      return false;
+    }
+
+    public com.mojang.serialization.MapCodec<? extends net.minecraft.server.permissions.PermissionCheck> codec() {
+      throw new UnsupportedOperationException("Private registration rule");
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  public static <S> Predicate<S> sourceRule(CommandNode<S> node) {
+    if (node.getRequirement() instanceof net.minecraft.server.permissions.PermissionProviderCheck<?> provider
+        && provider.test() instanceof SourceRule check) return (Predicate<S>) check.rule();
+    return node.getRequirement();
+  }
+  *//*?}*/
+
+  @SuppressWarnings("unchecked")
+  static <T> com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, T> argument(
+      String name, com.mojang.brigadier.arguments.ArgumentType<T> type) {
+    /*? if >= 26.4 {*/
+    /*if (type instanceof com.mojang.brigadier.arguments.StringArgumentType text) {
+      type = (com.mojang.brigadier.arguments.ArgumentType<T>) switch (text.getType()) {
+        case SINGLE_WORD -> net.minecraft.commands.arguments.StringArgument.word();
+        case QUOTABLE_PHRASE -> net.minecraft.commands.arguments.StringArgument.string();
+        case GREEDY_PHRASE -> net.minecraft.commands.arguments.StringArgument.greedyString();
+      };
+    } else if (type instanceof com.mojang.brigadier.arguments.IntegerArgumentType number) {
+      type = (com.mojang.brigadier.arguments.ArgumentType<T>)
+          net.minecraft.commands.arguments.IntegerArgument.integer(number.getMinimum(), number.getMaximum());
+    } else if (type instanceof com.mojang.brigadier.arguments.DoubleArgumentType number) {
+      type = (com.mojang.brigadier.arguments.ArgumentType<T>)
+          net.minecraft.commands.arguments.DoubleArgument.doubleArg(number.getMinimum(), number.getMaximum());
+    }
+    *//*?}*/
+    return net.minecraft.commands.Commands.argument(name, type);
+  }
+
+  private static final java.util.Set<String> aliases = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  static void shortAlias(CommandDispatcher<CommandSourceStack> dispatcher, String alias,
+      CommandNode<CommandSourceStack> target) {
+    aliases.remove(alias);
+    if (!AuthCoreServer.config.session.authentication.shortAliases) return;
+    var existing = dispatcher.getRoot().getChild(alias);
+    if (existing == null)
+      dispatcher.register(com.mojang.brigadier.builder.LiteralArgumentBuilder.<CommandSourceStack>literal(alias)
+          .requires(require(target::canUse)).redirect(target));
+    else if (existing.getRedirect() != target) {
+      AuthCoreServer.LOGGER.warn(false, "Skipping /{} because another command owns it", alias);
+      return;
+    }
+    aliases.add(alias);
+  }
+
+  public static boolean ownsAlias(String alias) {
+    return aliases.contains(alias);
+  }
+
   private static final Field REQUIREMENT = findRequirementField();
 
   private static Field findRequirementField() {
@@ -79,7 +166,11 @@ public final class CommandTree {
     public boolean test(S source) {
       if (original != null && !original.test(source)) return false;
       if (node.getCommand() != null || node.getRedirect() != null) return true;
+      /*? if >= 26.4 {*/
+      /*for (CommandNode<S> child : node.getChildren()) if (sourceRule(child).test(source)) return true;
+      *//*?} else {*/
       for (CommandNode<S> child : node.getChildren()) if (child.canUse(source)) return true;
+      /*?}*/
       return false;
     }
   }
@@ -88,12 +179,23 @@ public final class CommandTree {
    * Makes every branch of {@code root} (root included) visible only when it leads to something the
    * source may run. Idempotent.
    */
+  @SuppressWarnings("unchecked")
   public static <S> void pruneUnusable(CommandNode<S> root) {
     if (root == null || REQUIREMENT == null) return;
     for (CommandNode<S> child : root.getChildren()) pruneUnusable(child);
     if (root.getChildren().isEmpty()) return;
     Predicate<S> current = requirementOf(root);
     if (current instanceof UsableBranch) return;
+    /*? if >= 26.4 {*/
+    /*// Keep the native predicate type while pruning the private registration tree.
+    if (current instanceof net.minecraft.server.permissions.PermissionProviderCheck<?>) {
+      Predicate<S> rule = sourceRule(root);
+      if (rule instanceof UsableBranch) return;
+      Predicate<S> branch = new UsableBranch<>(rule, root);
+      setRequirement(root, (Predicate<S>) require((Predicate<CommandSourceStack>) branch));
+      return;
+    }
+    *//*?}*/
     setRequirement(root, new UsableBranch<>(current, root));
   }
 

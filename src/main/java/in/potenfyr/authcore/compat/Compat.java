@@ -1742,16 +1742,7 @@ public final class Compat {
    * @return {@code true} when the handshake was started, {@code false} on failure (caller must
    *     let the vanilla offline flow continue)
    */
-  /*? if >= 26.4 {*/
-  /*public static boolean loginStartHandshake(Object handler) {
-    // 26.4 uses a different exchange. Only vanilla online mode can verify premium sessions here.
-    return false;
-  }
-
-  public static String loginFinishHandshake(Object handler, Object keyPacket) {
-    return null;
-  }
-  *//*?} else {*/
+  /*? if < 26.4 {*/
   public static boolean loginStartHandshake(Object handler) {
     if (handler == null) return false;
     try {
@@ -2921,6 +2912,10 @@ public final class Compat {
   public static boolean isModLoaded(String modId) {    /*? if fabric {*/
     try {
       var loader = net.fabricmc.loader.api.FabricLoader.getInstance();
+      /*? if < 26.1 {*/
+      /*// Older Drex Vanish releases only declare the original Fabric ID.
+      if ("vanish".equals(modId) && loader.isModLoaded("melius-vanish")) return true;
+      *//*?}*/
       return (Boolean) loader.getClass().getMethod("isModLoaded", String.class).invoke(loader, modId);
     } catch (ReflectiveOperationException | RuntimeException ignored) {
       // not Fabric

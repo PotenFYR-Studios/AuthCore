@@ -14,9 +14,7 @@ import org.jetbrains.annotations.Nullable;
  * mod and its configuration are fully initialized.
  *
  * <pre>{@code
- * if (AuthCoreApi.isEnabled() && AuthCoreApi.isRegistered(uuid)) {
- *     AuthCoreApi.login(uuid, "password123");
- * }
+ * if (AuthCoreApi.isAuthenticated(player)) openMenu(player);
  * }</pre>
  */
 public final class AuthCoreApi {
@@ -52,7 +50,40 @@ public final class AuthCoreApi {
   /** Whether the player is currently authenticated on this server. */
   public static boolean isAuthenticated(UUID uuid) {
     User user = getUser(uuid);
-    return user != null && user.isAuthenticated.get();
+    ServerPlayer current = user == null ? null : user.player.get();
+    return current != null && uuid.equals(current.getUUID()) && isAuthenticated(current);
+  }
+
+  /** Checks the current connection, including when two players share a UUID during reconnect. */
+  public static boolean isAuthenticated(ServerPlayer player) {
+    if (player == null) return false;
+    User user = getUser(player.getUUID());
+    return user != null && user.player.get() == player && user.isAuthenticated.get();
+  }
+
+  public static boolean isVerifiedOnline(ServerPlayer player) {
+    if (player == null) return false;
+    User user = getUser(player.getUUID());
+    return user != null && user.verifiedThisJoin && user.player.get() == player && user.isAuthenticated.get();
+  }
+
+  private static final java.util.List<java.util.function.BiConsumer<ServerPlayer, User.SessionState>>
+      listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  /** Close the returned subscription when the consuming mod stops. */
+  public static AutoCloseable onSessionChange(java.util.function.BiConsumer<ServerPlayer, User.SessionState> listener) {
+    listeners.add(java.util.Objects.requireNonNull(listener));
+    return () -> listeners.remove(listener);
+  }
+
+  public static void notifySession(ServerPlayer player, User.SessionState state) {
+    for (var listener : listeners) {
+      try {
+        listener.accept(player, state);
+      } catch (RuntimeException | LinkageError err) {
+        AuthCoreServer.LOGGER.warn(false, "AuthCore session listener failed: {}", err.getClass().getName());
+      }
+    }
   }
 
   /** Whether the player is currently restricted in the auth lobby (limbo). */
@@ -98,10 +129,23 @@ public final class AuthCoreApi {
    * @return {@code true} if the account was created
    */
   public static boolean register(UUID uuid, String username, String password) {
-    if (getUser(uuid) != null) return false;
+    if ((AuthCoreServer.server != null && !onServerThread()) || !isEnabled() || uuid == null || !in.potenfyr.authcore.util.Sanitizer.isSafeUsername(username)
+        || AuthCoreServer.config.session.authentication.reservePremiumNames
+        || (AuthCoreServer.config.session.authentication.floodgateAutoLogin && username.startsWith("."))) return false;
+    try {
+      if (User.forJoin(username, uuid) != null) return false;
+    } catch (java.sql.SQLException unavailable) {
+      return false;
+    }
 
+    if (password == null || password.isBlank()
+        || in.potenfyr.authcore.security.Security.Password.validate(password)
+            != in.potenfyr.authcore.security.Security.Password.PolicyViolation.NONE) return false;
+    String algorithm = Encrypter.newCredentialAlgorithm(AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
+    String hash = Encrypter.hash(algorithm, password);
+    if (hash == null || hash.isBlank()) return false;
     User user = new User(uuid, username, System.currentTimeMillis(), false);
-    user.register(null, password);
+    user.registerHashed(null, algorithm, hash);
     return user.password != null;
   }
 
@@ -113,15 +157,18 @@ public final class AuthCoreApi {
    */
   public static boolean login(UUID uuid) {
     User user = getUser(uuid);
-    if (user == null) return false;
+    var connection = user == null ? null : user.connection;
+    if (connection == null || !user.isActive) return false;
     if (!onServerThread()) {
       // Session mutations (unlock -> restore -> teleport) belong to the server thread. A plugin
       // calling this from an async task would otherwise touch player state concurrently.
-      in.potenfyr.authcore.util.TaskScheduler.getInstance().setTimeout(() -> login(uuid), 0L);
+      in.potenfyr.authcore.util.TaskScheduler.getInstance().setTimeout(() -> {
+          if (user.isActive && user.connection == connection && getUser(uuid) == user) user.login(connection.player);
+        }, 0L);
       return true;
     }
     user.login(playerOf(user));
-    return true;
+    return user.isAuthenticated.get();
   }
 
   /** Ends the active session of the account. */
@@ -139,15 +186,18 @@ public final class AuthCoreApi {
   /** Kicks the player from the server with a custom reason. */
   public static boolean kickPlayer(UUID uuid, String reason) {
     User user = getUser(uuid);
-    if (user == null || !user.isActive || user.connection == null) return false;
+    var connection = user == null ? null : user.connection;
+    if (connection == null || !user.isActive) return false;
     if (!onServerThread()) {
-      final String why = reason;
       in.potenfyr.authcore.util.TaskScheduler.getInstance()
-          .setTimeout(() -> kickPlayer(uuid, why), 0L);
+          .setTimeout(() -> {
+              if (user.isActive && user.connection == connection && getUser(uuid) == user)
+                connection.disconnect(in.potenfyr.authcore.compat.Compat.text(reason));
+            }, 0L);
       return true;
     }
 
-    user.connection.disconnect(in.potenfyr.authcore.compat.Compat.text(reason));
+    connection.disconnect(in.potenfyr.authcore.compat.Compat.text(reason));
     return true;
   }
 
@@ -171,9 +221,10 @@ public final class AuthCoreApi {
   /** Sends a chat message to the player. */
   public static boolean sendMessage(UUID uuid, String message) {
     User user = getUser(uuid);
-    if (user == null || user.connection == null || user.connection.player == null) return false;
+    ServerPlayer current = user == null ? null : user.player.get();
+    if (current == null || !user.isActive) return false;
 
-    in.potenfyr.authcore.compat.Compat.sendMessage(user.connection.player, in.potenfyr.authcore.compat.Compat.text(message), false);
+    in.potenfyr.authcore.compat.Compat.sendMessage(current, in.potenfyr.authcore.compat.Compat.text(message), false);
     return true;
   }
 
@@ -181,6 +232,8 @@ public final class AuthCoreApi {
   public static boolean deleteAccount(UUID uuid) {
     User user = getUser(uuid);
     if (user == null) return false;
+    if (AuthCoreServer.server != null && !onServerThread()) return false;
+    if (user.isActive) user.kick(AuthCoreServer.messages.promptUserDataDeleted, "API");
     user.delete("Deleted via AuthCoreApi", true);
     return true;
   }

@@ -405,14 +405,15 @@ tasks.withType<JavaCompile> {
 // run against the exact classpath the mod was built with - WITHOUT depending on the
 // developer's global Gradle cache (a CI matrix leg only resolves this one variant, so
 // standalone copies of e.g. slf4j-api/commons-lang3 may simply not be cached there).
-val exportSecurityTestLibs = tasks.register<Copy>("exportSecurityTestLibs") {
+val exportSecurityTestLibs = tasks.register<Sync>("exportSecurityTestLibs") {
     group = "verification"
     description = "Exports the variant dependency jars consumed by test/run-security-tests.sh."
-    val libs = rootProject.layout.projectDirectory.dir("test/security-libs")
+    dependsOn("compileJava")
+    val libs = rootProject.layout.projectDirectory.dir("test/security-libs").dir(project.name)
     val jars = configurations.getByName("compileClasspath") + configurations.getByName("runtimeClasspath")
     if (project.name.startsWith("1.18.2-")) {
         // Minecraft's log4j-slf4j18-impl implements the beta SPI, incompatible with SLF4J 2.
-        into(libs.dir(project.name))
+        into(libs)
         from(jars.filter { !it.name.startsWith("slf4j-api-") })
         from(configurations.detachedConfiguration(dependencies.create("org.slf4j:slf4j-api:1.8.0-beta4")))
     } else {
@@ -477,6 +478,8 @@ tasks.register<Exec>("runSecurityTests") {
     description = "Runs test/run-security-tests.sh (compiled against the built variant classes)."
     workingDir(rootProject.layout.projectDirectory)
     val bash = if (org.gradle.internal.os.OperatingSystem.current().isWindows) "bash" else "bash"
+    dependsOn(":1.21.11-fabric:exportSecurityTestLibs")
+    environment("AUTHCORE_CLASSES_READY", "1")
     commandLine(bash, "test/run-security-tests.sh")
 }
 

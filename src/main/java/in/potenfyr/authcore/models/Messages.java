@@ -1376,6 +1376,43 @@ public class Messages {
         }
       };
 
+  public ColTemplate promptInvitationRequired =
+      new ColTemplate() {
+        {
+          message.text = "Ask an operator for a registration invitation for this connection.";
+        }
+      };
+
+  public ColTemplate promptInvitationIssued =
+      new ColTemplate() {
+        {
+          message.text = "Registration approved for this connection for five minutes.";
+        }
+      };
+
+  public ColTemplate promptModeProof =
+      new ColTemplate() {
+        {
+          message.text = "Online mode needs a verified join. Offline mode needs a registered password.";
+        }
+      };
+
+  public ColTemplate promptUserRegistrationLimit =
+      new ColTemplate() {
+        {
+          message.text = "Registration from this address is unavailable. Contact the server operator.";
+          message.color = "RED";
+        }
+      };
+
+  public ColTemplate promptUserNameLookupUnavailable =
+      new ColTemplate() {
+        {
+          message.text = "Minecraft name lookup is unavailable. Please try registering again later.";
+          message.color = "RED";
+        }
+      };
+
   @Comment(
       """
              Shown when /register is used with a name that does not match

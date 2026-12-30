@@ -22,6 +22,68 @@ public final class ModIntegrations {
 
   private ModIntegrations() {}
 
+  /** Only Carpet's own synthetic player and transport qualify. Never trust a name or UUID. */
+  public static boolean carpetActor(ServerPlayer player) {
+    return player != null && player.connection != null
+        && player.getClass().getName().equals("carpet.patches.EntityPlayerMPFake")
+        && player.connection.getClass().getName().equals("carpet.patches.NetHandlerPlayServerFake")
+        && Compat.isModLoaded("carpet");
+  }
+
+  public static boolean vanished(ServerPlayer player) {
+    if (player == null || !Compat.isModLoaded("vanish")) return false;
+    try {
+      return (boolean) Class.forName("me.drex.vanish.api.VanishAPI")
+          .getMethod("isVanished", net.minecraft.world.entity.Entity.class).invoke(null, player);
+    } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+      return true; // No visibility disclosure if the installed provider is incompatible.
+    }
+  }
+
+  public static boolean visibleTo(ServerPlayer actor, ServerPlayer observer) {
+    if (actor == null || actor == observer || !vanished(actor)) return true;
+    if (observer == null) return false;
+    try {
+      return (boolean) Class.forName("me.drex.vanish.api.VanishAPI")
+          .getMethod("canSeePlayer", ServerPlayer.class, ServerPlayer.class).invoke(null, actor, observer);
+    } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+      return false;
+    }
+  }
+
+  /** Snapshot on the game thread before filtering a query or panel response. */
+  public static java.util.Set<UUID> hiddenFrom(ServerPlayer observer) {
+    var server = AuthCoreServer.server;
+    if (server == null || !Compat.isModLoaded("vanish")) return java.util.Set.of();
+    var ids = new java.util.HashSet<UUID>();
+    for (ServerPlayer actor : server.getPlayerList().getPlayers()) {
+      if (visibleTo(actor, observer)) continue;
+      ids.add(actor.getUUID());
+      var user = in.potenfyr.authcore.models.User.getUser(actor);
+      if (user != null) ids.add(user.uuid);
+    }
+    return ids;
+  }
+
+  public static boolean setVanish(ServerPlayer player, boolean hidden) {
+    if (player == null || !Compat.isModLoaded("vanish")) return false;
+    try {
+      // At join the player may not be in the provider's player list yet. Its entity cache
+      // still has the old value. Only claim a transition the provider actually made.
+      boolean changed = (boolean) Class.forName("me.drex.vanish.api.VanishAPI")
+          .getMethod("setVanish", ServerPlayer.class, boolean.class).invoke(null, player, hidden);
+      try {
+        Class.forName("me.drex.vanish.util.VanishedEntity").getMethod("vanish$setDirty").invoke(player);
+      } catch (ReflectiveOperationException | LinkageError ignored) {
+        // Older Vanish releases have no dirty flag.
+      }
+      return changed;
+    } catch (ReflectiveOperationException | LinkageError | RuntimeException unavailable) {
+      AuthCoreServer.LOGGER.warn(false, "Vanish state change failed");
+      return false;
+    }
+  }
+
   // ------------------------------------------------------------------ detection
 
   /** DiscordSRV account-link API shapes tried in order (best-effort, cached once). */
@@ -46,6 +108,8 @@ public final class ModIntegrations {
         .append('\n');
     sb.append("InteractiveChat: ").append(isInteractiveChatLoaded() ? "detected (compatible)" : "not installed")
         .append('\n');
+    for (String mod : new String[] {"luckperms", "floodgate", "vanish", "carpet"})
+      sb.append(mod).append(Compat.isModLoaded(mod) ? " detected" : " absent").append('\n');
     return sb.toString();
   }
 

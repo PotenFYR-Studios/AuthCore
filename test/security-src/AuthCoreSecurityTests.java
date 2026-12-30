@@ -250,6 +250,13 @@ public class AuthCoreSecurityTests {
         !PremiumIdentity.requiresVerifiedSession(false, false, true, null));
     check("password-backed offline identity retains password login",
         !PremiumIdentity.requiresVerifiedSession(true, true, false, offline));
+    check("offline password registration remains available", !PremiumIdentity.rejectJoin(false, false, false, false, offline, offline));
+    check("offline mode retains passwordless premium reservations", PremiumIdentity.rejectJoin(false, true, false, false, offline, offline));
+    check("password fallback on the same offline UUID", !PremiumIdentity.rejectJoin(false, true, true, false, offline, offline));
+    check("verified name cannot transfer a stored premium UUID", PremiumIdentity.rejectJoin(true, true, false, true, real, UUID.randomUUID()));
+    check("different online identity cannot rekey a password account", PremiumIdentity.rejectJoin(true, false, true, false, offline, real));
+    check("verified owner retains real UUID", !PremiumIdentity.rejectJoin(true, true, false, true, real, real));
+    check("failed UUID swap cannot move account back", PremiumIdentity.rejectJoin(true, true, false, true, real, offline));
     check("an offline uuid is not real", !PremiumIdentity.isRealUuid(offline));
     check(
         "an offline uuid of a case-changed name is not real",
@@ -1221,9 +1228,15 @@ public class AuthCoreSecurityTests {
       in.potenfyr.authcore.models.User u =
           new in.potenfyr.authcore.models.User(UUID.randomUUID(), "GateTester", 0L, false);
       java.util.function.Predicate<String> ok = c -> Security.isCommandAllowedInLobby(u, c);
+      check("unregistered aliases stay blocked", !ok.test("l secret") && !ok.test("reg secret"));
+      check("other mods cannot inherit aliases", !ok.test("other:l secret"));
       check("login allowed (no slash)", ok.test("login secret"));
       check("login allowed (leading slash)", ok.test("/login secret"));
       check("register allowed (namespaced)", ok.test("authcore:register a a"));
+      check("unrelated namespaces do not inherit login", !ok.test("other:login secret"));
+      check("unrelated namespaces do not inherit allowlist", !ok.test("other:help"));
+      check("empty command label", Security.commandLabel("    ").equals("?"));
+      check("command arguments stay private", Security.commandLabel(" /LOGIN secret").equals("/login"));
       check("whitelisted command allowed", ok.test("help"));
       check("unlisted command blocked", !ok.test("tp @s 0 0 0"));
       check("smuggle 'x /login' blocked", !ok.test("msg bob hi /login"));
@@ -1235,6 +1248,7 @@ public class AuthCoreSecurityTests {
       cfg.lobby.useWhitelistAsBlacklist = true;
       cfg.lobby.whitelistedCommands = new java.util.HashSet<>(java.util.List.of("tp"));
       check("blacklist: listed command blocked", !ok.test("tp @s 0 0 0"));
+      check("blacklist: listed namespace root blocked", !ok.test("minecraft:tp @s 0 0 0"));
       check("blacklist: listed command cannot hide behind '/login'", !ok.test("tp @s 0 0 0 /login"));
       check("blacklist: unlisted command passes", ok.test("list"));
     } catch (Throwable t) {

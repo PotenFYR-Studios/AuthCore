@@ -52,16 +52,17 @@ public class User {
   public String username;
 
   /** Password of the user authenticated in authCore. */
-  public String password;
+  public volatile String password;
 
   /** 2FA Secret for each user generated while registering. */
   public String authSecret;
 
   /** IPv4 Address of the minecraft player joined in the server. */
   public String ipAddress;
+  private String registrationAddress;
 
   /** Server Game Packet Listener of the minecraft player joined in the server. */
-  public ServerGamePacketListenerImpl connection;
+  public volatile ServerGamePacketListenerImpl connection;
 
   /** Password encryption used to encrypt password in the db. */
   public String passwordEncryption;
@@ -171,16 +172,18 @@ public class User {
   /** Supplier edition for if user is active in the server! */
   public volatile boolean isActive = false;
 
-  /** Supplier edition for the world in the server! */
-  public Supplier<ServerLevel> world =
-      () ->
-          this.connection != null
-              ? in.potenfyr.authcore.compat.Compat.playerLevel(this.connection.player)
-              : null;
-
   /** Supplier edition for the player data in the server! */
   public Supplier<ServerPlayer> player =
-      () -> this.connection != null ? this.connection.player : null;
+      () -> {
+        var current = connection;
+        return current == null ? null : current.player;
+      };
+
+  public Supplier<ServerLevel> world =
+      () -> {
+        ServerPlayer current = player.get();
+        return current == null ? null : in.potenfyr.authcore.compat.Compat.playerLevel(current);
+      };
 
   /** Supplier edition for if the user is registered successfully in authCore! */
   public Supplier<Boolean> isRegistered = () -> !StringUtils.isBlank(this.password);
@@ -215,14 +218,56 @@ public class User {
               && ((System.currentTimeMillis() - this.lastAuthenticatedMs)
                   < AuthCoreServer.config.session.timeoutMs);
 
-  /**
-   * Supplier edition for if the user is authenticated! True if online and not in lobby, or offline
-   * but has active session.
-   */
+  public enum SessionState { SIGNED_OUT, LIMBO, AUTHENTICATED }
+  private transient volatile SessionState state = SessionState.SIGNED_OUT;
+  public transient volatile boolean verifiedThisJoin;
+
   public Supplier<Boolean> isAuthenticated =
-      () ->
-          ((this.isActive && !this.isInLobby.get())
-              || (!this.isActive && this.isActiveSession.get()));
+      () -> isActive && connection != null && state == SessionState.AUTHENTICATED && !isInLobby.get();
+
+  void transition(SessionState next) {
+    if (state == next) return;
+    state = next;
+    ServerPlayer current = player.get();
+    if (current == null) return;
+    McApiManager.PermissionUtil.refreshContexts(current);
+    in.potenfyr.authcore.api.AuthCoreApi.notifySession(current, next);
+  }
+
+  private transient ServerPlayer invitedPlayer;
+  private transient long invitationExpires;
+
+  public boolean invite(ServerPlayer target) {
+    if (!isActive || player.get() != target || !isInLobby.get() || isRegistered.get()
+        || Boolean.TRUE.equals(isPremium)) return false;
+    invitedPlayer = target;
+    invitationExpires = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
+    return true;
+  }
+
+  public boolean enrollmentAllowed(ServerPlayer target) {
+    return inLimbo(target) && !isRegistered.get()
+        && (!AuthCoreServer.config.session.authentication.invitationOnly
+            || (target == invitedPlayer && System.nanoTime() - invitationExpires < 0));
+  }
+
+  public boolean inLimbo(ServerPlayer target) {
+    return target != null && isActive && state == SessionState.LIMBO
+        && player.get() == target && isInLobby.get() && users.get(uuid) == this;
+  }
+
+  public boolean canChangeMode(ServerPlayer target, boolean online) {
+    return isAuthenticated.get() && player.get() == target
+        && (online ? verifiedThisJoin : isRegistered.get());
+  }
+
+  public void endSession() {
+    invitedPlayer = null;
+    verifiedThisJoin = false;
+    mfaVerified = false;
+    passwordProvenOn = null;
+    transition(SessionState.SIGNED_OUT);
+  }
 
   /**
    * Supplier edition for if the user joined via proxy! Checks GeoIP organization against known
@@ -230,7 +275,8 @@ public class User {
    */
   public Supplier<Boolean> isProxy =
       () -> {
-        if (!(this.geoIpData != null && this.geoIpData.get("org") != null)) return false;
+        JsonObject geo = geoIpData;
+        if (geo == null || !geo.has("org") || !geo.get("org").isJsonPrimitive()) return false;
 
         String[] keywords = {
           "vpn",
@@ -249,7 +295,7 @@ public class User {
           "linode"
         };
 
-        String value = this.geoIpData.get("org").getAsString();
+        String value = geo.get("org").getAsString().toLowerCase(Locale.ROOT);
 
         for (String keyword : keywords) if (value.contains(keyword)) return true;
 
@@ -258,10 +304,11 @@ public class User {
 
   /** Supplier edition for the user joined from country! */
   public Supplier<String> country =
-      () ->
-          (this.geoIpData != null && this.geoIpData.get("CountryName") != null)
-              ? this.geoIpData.get("CountryName").getAsString()
-              : null;
+      () -> {
+        JsonObject geo = geoIpData;
+        return geo != null && geo.has("CountryName") && geo.get("CountryName").isJsonPrimitive()
+            ? geo.get("CountryName").getAsString() : null;
+      };
 
   /** Login attempts count on authentication! */
   public volatile int loginAttempts = 0;
@@ -282,12 +329,17 @@ public class User {
    * @param premium whether the user is premium
    */
   public User(UUID uuid, String username, long userCreatedMs, boolean premium) {
+    this(uuid, username, userCreatedMs, premium, true);
+  }
+
+  private User(UUID uuid, String username, long userCreatedMs, boolean premium, boolean cache) {
     this.uuid = uuid;
     this.username = username;
     this.lowerName = username != null ? username.toLowerCase(Locale.ROOT) : null;
     this.userCreatedMs = userCreatedMs;
     this.isPremium = premium;
 
+    if (!cache) return;
     User.users.put(this.uuid, this);
     if (this.lowerName != null) byLowerName.put(this.lowerName, this);
   }
@@ -390,7 +442,7 @@ public class User {
     if (username == null) return null;
     String lower = username.toLowerCase(Locale.ROOT);
     User indexed = byLowerName.get(lower);
-    if (indexed != null && lower.equals(indexed.lowerName)) return indexed;
+    if (indexed != null && users.get(indexed.uuid) == indexed && lower.equals(indexed.lowerName)) return indexed;
     for (User candidate : users.values())
       if (candidate != null && lower.equals(candidate.lowerName)) return candidate;
     return null;
@@ -448,7 +500,7 @@ public class User {
     // O(1) index hit (the index is maintained on insert/rename/delete and lazily validated).
     User indexed = byLowerName.get(lower);
     if (indexed != null) {
-      if (users.containsKey(indexed.uuid) && lower.equals(indexed.lowerName)) {
+      if (users.get(indexed.uuid) == indexed && lower.equals(indexed.lowerName)) {
         touch(indexed.uuid);
         return indexed;
       }
@@ -479,15 +531,83 @@ public class User {
     }
   }
 
-  /**
-   * Re-keys this user in the in-memory map after its UUID changed (offline clients can join with
-   * different UUIDs between sessions).
-   */
-  private void remapUuidKey(UUID oldUuid) {
-    if (oldUuid == null || oldUuid.equals(this.uuid)) return;
-    User.users.remove(oldUuid);
-    User.users.put(this.uuid, this);
-    if (this.lowerName != null) byLowerName.put(this.lowerName, this);
+  /** A failed or ambiguous lookup must never become a new registration or a save migration. */
+  public static @Nullable User forJoin(String name, UUID id) throws SQLException {
+    if (migrationBlockedGuard() || !Database.connect()) throw new SQLException("Storage unavailable");
+    synchronized (CACHE_LOCK) {
+      User byId = users.get(id);
+      User cached = findCachedByLowerName(name);
+      if (byId != null && byId != cached) throw new SQLException("Identity conflict");
+      if (cached != null && cached.isActive && cached.uuid.equals(id)) return cached;
+      try (var query = Database.connection.prepareStatement(
+          "SELECT username, uuid FROM USERS WHERE LOWER(username) = LOWER(?) OR uuid = ? LIMIT 2")) {
+        query.setString(1, name);
+        query.setString(2, id.toString());
+        try (var rows = query.executeQuery()) {
+          if (!rows.next()) return cached;
+          if (!name.equalsIgnoreCase(rows.getString("username"))
+              || (cached != null && !cached.uuid.toString().equalsIgnoreCase(rows.getString("uuid")))
+              || rows.next()) throw new SQLException("Identity conflict");
+        }
+      }
+      if (cached != null) return cached;
+      User result = db.fetchByUsername(name.toLowerCase(Locale.ROOT));
+      if (result == null) throw new SQLException("Account unreadable");
+      return result;
+    }
+  }
+
+  /** Called on the server thread immediately before committing a new password. */
+  public boolean allowRegistrationAddress(String ip) {
+    var farm = AuthCoreServer.config.session.authIntelligence.registrationFarm;
+    if (farm.maxPersistentAccountsPerIp <= 0
+        || in.potenfyr.authcore.security.AuthIntelligence.exemptAddress(ip, verifiedThisJoin)) return true;
+    byte[] address = in.potenfyr.authcore.network.ProxySupport.addressBytes(ip);
+    if (address == null) return false;
+    String key = java.util.HexFormat.of().formatHex(address);
+    try {
+      // Include the last successful registration even if its write is still in flight.
+      DB_WRITER.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+      if (!Database.connect()) return false;
+      try (var query = Database.connection.prepareStatement(
+          "SELECT COUNT(*) FROM USERS WHERE registrationAddress = ? AND uuid <> ?")) {
+        query.setString(1, key);
+        query.setString(2, uuid.toString());
+        try (var rows = query.executeQuery()) {
+          if (!rows.next()) return false;
+          if (rows.getLong(1) >= farm.maxPersistentAccountsPerIp
+              && in.potenfyr.authcore.security.AuthIntelligence.blockExcess("REGISTRATION_LIMIT")) return false;
+        }
+      }
+      registrationAddress = key;
+      return true;
+    } catch (Exception failure) {
+      if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  /** Move the existing row before any write under the new UUID. Never overwrite a destination. */
+  private boolean bindJoinedId(UUID joined) {
+    if (uuid.equals(joined)) return true;
+    try {
+      DB_WRITER.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
+      if (!Database.connect()) throw new SQLException();
+      synchronized (Database.monitor()) {
+        in.potenfyr.authcore.util.IdentityRepair.move(Database.connection, username, uuid, joined);
+      }
+    } catch (Exception failure) {
+      if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+      AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserPremiumDifferentUUID);
+      return false;
+    }
+    in.potenfyr.authcore.network.RedisManager.removeSession(uuid);
+    in.potenfyr.authcore.network.RedisManager.removeSso(uuid);
+    lastAccess.remove(uuid);
+    users.remove(uuid, this);
+    uuid = joined;
+    users.put(joined, this);
+    return true;
   }
 
   /**
@@ -508,7 +628,9 @@ public class User {
   public void connect(ServerGamePacketListenerImpl connection) {
     if (connection == null || connection.player == null) return;
 
+    endSession();
     this.connection = connection;
+    this.geoIpData = null;
 
     AuthCoreServer.LOGGER.debug(
         true,
@@ -521,13 +643,14 @@ public class User {
         this.country.get());
 
     this.isActive = true;
+    McApiManager.PermissionUtil.refreshContexts(connection.player);
 
     // UUID drift: on offline-mode servers a case-changed name (or an online<->offline switch)
     // gives the SAME account a DIFFERENT joining UUID. The account is indexed by its stored
     // uuid, but every per-packet limbo guard resolves the user by the JOINING player's uuid
     // (User.getUser(player)) - without an alias they would all see "user == null" and skip,
     // letting an unauthenticated player roam free. Alias the joining uuid for this session; it
-    // is dropped on leave, or replaced by remapUuidKey() when the login succeeds.
+    // is dropped on leave, or replaced by bindJoinedId() when the login succeeds.
     UUID joinedUuid = connection.player.getUUID();
     if (joinedUuid != null && !joinedUuid.equals(this.uuid)) {
       User previous = User.users.putIfAbsent(joinedUuid, this);
@@ -555,14 +678,16 @@ public class User {
             if (json != null
                 && json.has("status")
                 && "success".equalsIgnoreCase(json.get("status").getAsString())) {
-              this.geoIpData = json;
+              TaskScheduler.getInstance().setTimeout(() -> {
+                if (isActive && this.connection == connection) geoIpData = json;
+              }, 0L);
               AuthCoreServer.LOGGER.debug(
                   false,
                   "{} | GeoIP resolved for {}: country={}, org={}",
                   this.username,
                   ipForLookup,
-                  this.country.get(),
-                  json.has("org") ? json.get("org").getAsString() : "?");
+                  json.get("CountryName"),
+                  json.get("org"));
             }
           });
     }
@@ -591,15 +716,13 @@ public class User {
    * @param hash the password hash ({@code null} = hashing failed)
    */
   public void registerHashed(ServerPlayer player, String algorithm, String hash) {
-    this.passwordEncryption = algorithm;
-    this.password = hash;
-
-    if (this.password == null) {
+    if (isRegistered.get() || users.get(uuid) != this) return;
+    if (StringUtils.isBlank(hash) || StringUtils.isBlank(algorithm)) {
       AuthCoreServer.LOGGER.error(
           false,
           "Failed to hash the password for '{}' with algorithm '{}'!",
           this.username,
-          this.passwordEncryption);
+          algorithm);
       // Security fallback: never leave the player authenticated-but-unregistered in free roam.
       // Lock them into the lobby so they can retry /register - the premium auto-login paths
       // call register() and return without locking otherwise.
@@ -607,25 +730,26 @@ public class User {
       return;
     }
 
-    if (player != null) this.ipAddress = player.getIpAddress();
-
-    if (player != null && !this.uuid.equals(player.getUUID())) {
-      AuthCoreServer.LOGGER.debug(
-          true,
-          "{}'s UUID has been changed from {} to {}!",
-          this.username,
-          this.uuid,
-          player.getUUID());
-
-      UUID oldUuid = this.uuid;
-      this.uuid = player.getUUID();
-      this.remapUuidKey(oldUuid);
+    if (player != null && (this.player.get() != player || !bindJoinedId(player.getUUID()))) return;
+    String previousIp = ipAddress;
+    String previousCodes = recoveryCodes;
+    long previousRegistration = registeredAtMs;
+    if (player != null) ipAddress = player.getIpAddress();
+    registeredAtMs = System.currentTimeMillis();
+    recoveryCodes = Security.RecoveryCodes.generate(8);
+    if (!db.commitCredential(null, new Row(this, algorithm, hash))) {
+      ipAddress = previousIp;
+      recoveryCodes = previousCodes;
+      registeredAtMs = previousRegistration;
+      if (player == null && !isActive) {
+        users.remove(uuid, this);
+        byLowerName.remove(lowerName, this);
+      }
+      return;
     }
-
-    this.registeredAtMs = System.currentTimeMillis();
-
-    // Generate backup recovery codes
-    this.recoveryCodes = Security.RecoveryCodes.generate(8);
+    passwordEncryption = algorithm;
+    password = hash;
+    invitedPlayer = null;
 
     // Auto-whitelist support: add the registered account to the vanilla whitelist
     if (AuthCoreServer.config.session.autoWhitelist.enabled
@@ -639,8 +763,6 @@ public class User {
           this.username,
           added ? "added" : "NOT added (API unavailable)");
     }
-
-    this.update("Registered");
 
     if (AuthCoreServer.config.session.authentication.allowLoginAfterRegistration
         || (this.isPremium && AuthCoreServer.config.session.authentication.premiumAutoLogin))
@@ -658,7 +780,10 @@ public class User {
    * @param player the server player entity
    */
   public void login(ServerPlayer player) {
-    if (player == null) return;
+    if (player == null || !isActive || player != this.player.get() || users.get(uuid) != this
+        || !bindJoinedId(player.getUUID())) return;
+    if (this.isInLobby.get()) this.lobby.unlock();
+    if (this.isInLobby.get() || !isActive || player != this.player.get()) return;
 
     AuthCoreServer.LOGGER.debug(
         false,
@@ -708,21 +833,6 @@ public class User {
           });
     }
 
-    if (this.isInLobby.get()) this.lobby.unlock();
-
-    if (!this.uuid.equals(player.getUUID())) {
-      AuthCoreServer.LOGGER.debug(
-          true,
-          "{}'s UUID has been changed from {} to {}!",
-          this.username,
-          this.uuid,
-          player.getUUID());
-
-      UUID oldUuid = this.uuid;
-      this.uuid = player.getUUID();
-      this.remapUuidKey(oldUuid);
-    }
-
     // Refresh the stored IP on EVERY successful login: the same-IP session check compares
     // against THIS value, so leaving it at the REGISTRATION address would permanently lock
     // out any player whose ISP rotates their IP after their first day.
@@ -768,8 +878,7 @@ public class User {
                         && this.isAuthenticated.get()
                         && this.isActive
                         && this.connection != null)
-                      AuthCoreServer.LOGGER.toKick(
-                          false, this.connection, AuthCoreServer.messages.promptUserSessionExpired);
+                      this.logout(AuthCoreServer.messages.promptUserSessionExpired);
                   },
                   AuthCoreServer.config.session.timeoutMs);
     }
@@ -777,6 +886,7 @@ public class User {
     AuthCoreServer.LOGGER.debug(true, "{} have been logged in successfully!", this.username);
 
     // Tell other mods / the proxy that this player is now authenticated. Centralized here so
+    transition(SessionState.AUTHENTICATED);
     // EVERY login path broadcasts (command login/register, premium auto-login, session resume,
     // deferred premium verification, SSO) - previously the non-command paths stayed silent.
     in.potenfyr.authcore.network.AuthInterop.broadcast(player, true);
@@ -808,19 +918,24 @@ public class User {
    * @param payload the kick message template
    */
   public void logout(in.potenfyr.authcore.models.Messages.KickTemplate payload) {
-    this.lastAuthenticatedMs = 0;
+    revokeSession();
+    if (this.isActive) AuthCoreServer.LOGGER.toKick(false, this.connection, payload);
+  }
 
-    // Per-session secrets must NOT survive a logout: a satisfied second factor and the
-    // companion session token belong to THIS authenticated session only. Keeping them
-    // would let the next (unauthenticated) session inherit MFA step-up privileges or
-    // token-based resume without any proof of identity.
-    this.mfaVerified = false;
-    this.passwordProvenOn = null;
+  private void clearResume() {
+    this.lastAuthenticatedMs = 0;
     this.sessionTokenHash = null;
+    this.sessionTokenIssuedMs = 0;
+    in.potenfyr.authcore.network.RedisManager.removeSession(this.uuid);
+    in.potenfyr.authcore.network.RedisManager.removeSso(this.uuid);
+  }
+
+  private void revokeSession() {
+    endSession();
+    clearResume();
     this.loginAttempts = 0;
 
     TaskScheduler.getInstance().stopTask(this.sessionTimeoutId);
-    in.potenfyr.authcore.network.RedisManager.removeSession(this.uuid);
     in.potenfyr.authcore.network.RedisManager.publishEvent("logout", this.username, "logged out");
 
     // Notify other mods / the proxy that this player is no longer authenticated
@@ -829,7 +944,6 @@ public class User {
 
     AuthCoreServer.LOGGER.debug(true, "{}'s session has been terminated!", this.username);
 
-    if (this.isActive) AuthCoreServer.LOGGER.toKick(false, this.connection, payload);
   }
 
   /**
@@ -922,6 +1036,7 @@ public class User {
     return diff == 0;
   }
   public void kick(in.potenfyr.authcore.models.Messages.KickTemplate payload, Object... args) {
+    endSession();
     this.lastKickedMs = System.currentTimeMillis();
     ++this.kickAttempts;
 
@@ -936,6 +1051,7 @@ public class User {
    * @param reason description of the update reason
    */
   public void update(String reason) {
+    if (users.get(uuid) != this) return;
     if (AuthCoreServer.server != null && !DB_WRITER_DISABLED) {
       enqueueWrite(this);
     } else {
@@ -989,14 +1105,9 @@ public class User {
     if (row == null) return;
     if (PENDING_ROWS.put(row.uuid, row) != null) return; // a scheduled task picks up the latest
     try {
-      DB_WRITER.execute(
-          () -> {
-            Row latest = PENDING_ROWS.remove(row.uuid);
-            if (latest != null) db.insertRow(latest);
-          });
+      DB_WRITER.execute(() -> db.drain(row.uuid));
     } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
-      Row latest = PENDING_ROWS.remove(row.uuid);
-      if (latest != null) db.insertRow(latest);
+      db.drain(row.uuid);
     }
   }
 
@@ -1006,14 +1117,14 @@ public class User {
    */
   public static void flushWrites(long timeoutMs) {
     if (Thread.currentThread().getName().equals("AuthCore-DB-Writer")) return;
-    if (PENDING_ROWS.isEmpty()) return;
+    // A row may have left the map while its transaction is still running.
     try {
       DB_WRITER.submit(() -> {}).get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
     } catch (Exception timedOutOrShutdown) {
+      if (timedOutOrShutdown instanceof InterruptedException) Thread.currentThread().interrupt();
       // last resort: write what is left on this thread
       for (UUID id : new java.util.ArrayList<>(PENDING_ROWS.keySet())) {
-        Row latest = PENDING_ROWS.remove(id);
-        if (latest != null) db.insertRow(latest);
+        db.drain(id);
       }
     }
   }
@@ -1026,6 +1137,7 @@ public class User {
     final String authSecret;
     final boolean premium;
     final String ipAddress;
+    final String registrationAddress;
     final String passwordEncryption;
     final long userCreatedMs;
     final long registeredAtMs;
@@ -1037,14 +1149,15 @@ public class User {
     final long trustedUntilMs;
     final String discordId;
 
-    private Row(User u) {
+    private Row(User u, String algorithm, String hash) {
       this.uuid = u.uuid;
       this.username = u.username;
-      this.password = u.password;
+      this.password = hash;
       this.authSecret = u.authSecret;
       this.premium = u.isPremium || u.premiumDowngradePending;
       this.ipAddress = u.ipAddress;
-      this.passwordEncryption = u.passwordEncryption;
+      this.registrationAddress = u.registrationAddress;
+      this.passwordEncryption = algorithm;
       this.userCreatedMs = u.userCreatedMs;
       this.registeredAtMs = u.registeredAtMs;
       this.recoveryCodes = u.recoveryCodes;
@@ -1057,7 +1170,7 @@ public class User {
     }
 
     static Row capture(User u) {
-      return u == null || u.uuid == null ? null : new Row(u);
+      return u == null || u.uuid == null ? null : new Row(u, u.passwordEncryption, u.password);
     }
   }
 
@@ -1070,6 +1183,21 @@ public class User {
     int keep = AuthCoreServer.config != null ? AuthCoreServer.config.passwordRules.historySize : 0;
     if (keep <= 0 || this.password == null) return;
     db.insertPasswordHistory(this.uuid, this.password, this.passwordEncryption, keep);
+  }
+
+  /** Apply a completed hash on the server thread only while the original account is current. */
+  public boolean replacePassword(String expected, String algorithm, String hash, boolean adminReset) {
+    if (StringUtils.isBlank(hash) || StringUtils.isBlank(algorithm)
+        || users.get(uuid) != this || !java.util.Objects.equals(password, expected)) return false;
+    if (!db.commitCredential(this, new Row(this, algorithm, hash))) return false;
+    passwordEncryption = algorithm;
+    password = hash;
+    if (adminReset) {
+      logout(AuthCoreServer.messages.promptUserSessionExpired);
+    } else {
+      clearResume();
+    }
+    return true;
   }
 
   /** Whether the candidate password matches one of the last N stored passwords (history). */
@@ -1089,6 +1217,7 @@ public class User {
    * @param delFromServer also remove the player entity from the running server
    */
   public void delete(String reason, boolean delFromServer) {
+    revokeSession();
     if (this.isInLobby.get()) this.lobby.unlock();
 
     // A queued write must never land AFTER the delete and resurrect the account.
@@ -1228,11 +1357,11 @@ public class User {
   }
 
   /** Records a password hash in the history and trims it to the newest {@code keep} rows. */
-    public static synchronized void insertPasswordHistory(
+    public static synchronized boolean insertPasswordHistory(
         UUID uuid, String hash, String algorithm, int keep) {
-      if (uuid == null || hash == null || keep <= 0) return;
+      if (uuid == null || hash == null || keep <= 0) return true;
       try {
-        if (!Database.connect()) return;
+        if (!Database.connect()) return false;
         try (PreparedStatement statement =
             Database.connection.prepareStatement(
                 "INSERT INTO PASSWORD_HISTORY (uuid, passwordHash, algorithm, ts) VALUES (?,?,?,?)")) {
@@ -1267,8 +1396,10 @@ public class User {
           for (int i = 0; i < keepIds.size(); i++) statement.setLong(i + 2, keepIds.get(i));
           statement.execute();
         }
+        return true;
       } catch (SQLException err) {
         AuthCoreServer.LOGGER.debug(null, "Failed to record the password history:", err);
+        return false;
       }
     }
 
@@ -1282,22 +1413,36 @@ public class User {
       insertRow(Row.capture(user));
     }
 
+    static synchronized void drain(UUID id) {
+      Row latest = PENDING_ROWS.remove(id);
+      if (latest != null) insertRow(latest);
+    }
+
+    // Serialize with drain so an older queued snapshot can never overwrite a committed password.
+    static synchronized boolean commitCredential(User original, Row replacement) {
+      synchronized (Database.monitor()) {
+        if (Database.migrationBlocked || !insertLocked(replacement, original)) return false;
+        PENDING_ROWS.remove(replacement.uuid);
+        return true;
+      }
+    }
+
     /** Writes one captured row (the write-behind entry point). */
     static synchronized void insertRow(Row user) {
       if (user == null) return;
       // Hold the JDBC monitor for the whole transaction: auto-commit is toggled on the shared
       // connection, so another thread's statements must never interleave with (or join) it.
       synchronized (Database.monitor()) {
-        insertLocked(user);
+        insertLocked(user, null);
       }
     }
 
-    private static void insertLocked(Row user) {
+    private static boolean insertLocked(Row user, User original) {
       java.sql.Connection conn = null;
       boolean previousAutoCommit = true;
       boolean transactional = false;
       try {
-        if (!Database.connect()) return;
+        if (!Database.connect()) return false;
         conn = Database.connection;
 
         // ONE transaction for both statements: the SQLite upsert is INSERT OR REPLACE
@@ -1305,8 +1450,12 @@ public class User {
         // account lock, email, discord id...). A crash or failure between the two writes
         // used to leave an account without its lock / recovery codes / 2FA-related data.
         previousAutoCommit = conn.getAutoCommit();
+        if (!previousAutoCommit) return false;
         conn.setAutoCommit(false);
         transactional = true;
+        if (original != null && !insertPasswordHistory(original.uuid, original.password,
+            original.passwordEncryption, AuthCoreServer.config.passwordRules.historySize))
+          throw new SQLException("Password history update failed");
 
         try (PreparedStatement statement = conn.prepareStatement(Database.usersUpsertSql())) {
           statement.setString(1, user.uuid.toString());
@@ -1324,7 +1473,7 @@ public class User {
         // Persist the extended columns (recovery codes / account lock / email) on the same row
         try (PreparedStatement extra =
             conn.prepareStatement(
-                "UPDATE USERS SET recoveryCodes = ?, lockUntilMs = ?, email = ?, nickname = ?, deviceFingerprint = ?, trustedUntilMs = ?, discordId = ? WHERE uuid = ?")) {
+                "UPDATE USERS SET recoveryCodes = ?, lockUntilMs = ?, email = ?, nickname = ?, deviceFingerprint = ?, trustedUntilMs = ?, discordId = ?, registrationAddress = ? WHERE uuid = ?")) {
           extra.setString(1, user.recoveryCodes);
           extra.setLong(2, user.lockUntilMs);
           extra.setString(3, user.email);
@@ -1332,7 +1481,8 @@ public class User {
           extra.setString(5, user.deviceFingerprint);
           extra.setLong(6, user.trustedUntilMs);
           extra.setString(7, user.discordId);
-          extra.setString(8, user.uuid.toString());
+          extra.setString(8, user.registrationAddress);
+          extra.setString(9, user.uuid.toString());
 
           extra.execute();
         }
@@ -1340,6 +1490,7 @@ public class User {
         conn.commit();
 
         AuthCoreServer.LOGGER.debug(true, "{} has been added into the database!", user.username);
+        return true;
       } catch (SQLException err) {
         if (transactional) {
           try {
@@ -1349,6 +1500,7 @@ public class User {
           }
         }
         AuthCoreServer.LOGGER.error(null, "User's database is facing an error:", err);
+        return false;
       } finally {
         if (transactional) {
           try {
@@ -1402,12 +1554,9 @@ public class User {
       try {
         if (!Database.connect()) return;
 
-        // By uuid AND by (case-insensitive) username: the row is keyed by uuid, so a
-        // username-only delete missed accounts whose stored name differs in case, and an
-        // uuid-only delete would leave the stale row of a re-keyed (offline->new uuid) account.
         try (PreparedStatement statement =
             Database.connection.prepareStatement(
-                "DELETE FROM USERS WHERE uuid = ? OR LOWER(username) = LOWER(?)")) {
+                "DELETE FROM USERS WHERE uuid = ? AND LOWER(username) = LOWER(?)")) {
           statement.setString(1, user.uuid.toString());
           statement.setString(2, user.username);
 
@@ -1543,12 +1692,16 @@ public class User {
         return null;
       }
 
+      // Listing or exporting accounts must not replace a live connection in the cache.
+      User current = users.get(uuid);
+      if (current != null) return current.uuid.equals(uuid) ? current : null;
       String mode = rs.getString("mode");
       boolean premium = mode != null && mode.equalsIgnoreCase("online-mode");
 
-      User user = new User(uuid, name, rs.getLong("userCreatedMs"), premium);
+      User user = new User(uuid, name, rs.getLong("userCreatedMs"), premium, false);
 
       user.ipAddress = rs.getString("ipAddress");
+      user.registrationAddress = rs.getString("registrationAddress");
       user.password = rs.getString("password");
       user.authSecret = rs.getString("authSecret");
       user.passwordEncryption = rs.getString("passwordEncryption");
@@ -1561,6 +1714,10 @@ public class User {
       user.deviceFingerprint = rs.getString("deviceFingerprint");
       user.trustedUntilMs = rs.getLong("trustedUntilMs");
 
+      // Publish only after every column has been read. A failed read must leave no partial account.
+      User existing = users.putIfAbsent(uuid, user);
+      if (existing != null) return existing.uuid.equals(uuid) ? existing : null;
+      byLowerName.putIfAbsent(user.lowerName, user);
       return user;
     }
 

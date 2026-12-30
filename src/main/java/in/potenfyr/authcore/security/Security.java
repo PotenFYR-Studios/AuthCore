@@ -21,6 +21,13 @@ public class Security {
 
   private Security() {}
 
+  /** Never include arguments or control characters in command denials. */
+  public static String commandLabel(String command) {
+    if (command == null) return "?";
+    String label = command.stripLeading().split(" ", 2)[0];
+    return label.matches("/?[A-Za-z0-9_.:-]{1,128}") ? label.toLowerCase(Locale.ROOT) : "?";
+  }
+
   /**
    * Whether a lobby player may execute this command under the whitelist/blacklist rules.
    *
@@ -43,31 +50,36 @@ public class Security {
     // slicing at the first '/' anywhere turned "msg bob hi /login" into the root "login" and
     // let any lobby command through by appending "/login" to its arguments.
     if (trimmed.startsWith("/")) trimmed = trimmed.substring(1).stripLeading();
-    String root = trimmed.split(" ", 2)[0];
+    if (trimmed.isBlank()) return false;
+    String qualified = trimmed.split(" ", 2)[0].toLowerCase(Locale.ROOT);
+    String root = qualified;
     int colon = root.indexOf(':');
     if (colon >= 0) root = root.substring(colon + 1);
-    root = root.toLowerCase(Locale.ROOT);
+    boolean authNamespace = colon < 0 || qualified.startsWith("authcore:");
 
     // The core auth commands are ALWAYS executable in the limbo - a misconfigured
     // whitelist/blacklist must never lock players out of /login and /register entirely
     // (that would permanently trap every unauthenticated player in the limbo).
-    if (root.equals("login") || root.equals("register")) return true;
+    if (authNamespace && (root.equals("login") || root.equals("register"))) return true;
+    if (colon < 0 && (root.equals("l") || root.equals("reg"))
+        && in.potenfyr.authcore.command.CommandTree.ownsAlias(root)) return true;
 
     // /authcore guards itself: every subcommand run by an unauthenticated player answers "please
     // log in first" (CommandVisibility.LOGGED_IN) - so an admin in the limbo gets that message
     // instead of a lobby violation.
-    if (root.equals("authcore")) return true;
+    if (authNamespace && root.equals("authcore")) return true;
 
     // The configured collection is a Set - accept any Collection here so the shared
     // decision never depends on the config field's exact container type.
     java.util.Collection<String> list = AuthCoreServer.config.lobby.whitelistedCommands;
-    boolean listed = list != null && list.contains(root);
+    boolean listed = list != null && list.contains(qualified);
 
     // Blacklist mode: listed commands are blocked, everything else passes. The old code
     // also required allowCommands here, which silently turned blacklist mode into
     // "block everything" on the packet/dispatcher layers while the legacy dispatcher
     // mixins allowed non-listed commands - the layers disagreed with each other.
-    if (AuthCoreServer.config.lobby.useWhitelistAsBlacklist) return !listed;
+    if (AuthCoreServer.config.lobby.useWhitelistAsBlacklist)
+      return !listed && (list == null || !list.contains(root));
 
     // Whitelist mode: everything not listed is blocked while commands are locked.
     return AuthCoreServer.config.lobby.allowCommands || listed;

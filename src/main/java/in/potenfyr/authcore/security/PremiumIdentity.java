@@ -111,6 +111,15 @@ public final class PremiumIdentity {
     return (premium && !registered) || (realUuidMode && isRealUuid(storedId));
   }
 
+  public static boolean rejectJoin(boolean verified, boolean premium, boolean registered,
+      boolean realUuidMode, UUID stored, UUID joining) {
+    if (!verified && requiresVerifiedSession(premium, registered, realUuidMode, stored)) return true;
+    // A changed name or a failed UUID swap must never reassign a bound Mojang identity.
+    if (stored.equals(joining)) return false;
+    return (premium && !verified) || (verified && registered && !premium)
+        || (isRealUuid(stored) && (premium || verified));
+  }
+
   /**
    * Builds the plan for a verified login (called off the server thread - the account lookup may
    * load from the database).
@@ -129,13 +138,15 @@ public final class PremiumIdentity {
       UUID realUuid = Compat.profileId(verified);
       User account = null;
       try {
-        account = User.getUserByUsername(username);
-      } catch (RuntimeException err) {
+        account = realUuid == null ? null : User.forJoin(username, realUuid);
+      } catch (java.sql.SQLException | RuntimeException err) {
         // unknown account state: treated like an existing password account (offline uuid)
         realUuid = null;
       }
       real =
           realUuid != null
+              && (account == null || account.username.equals(username))
+              && (account == null || !isRealUuid(account.uuid) || realUuid.equals(account.uuid))
               && useRealUuid(
                   true,
                   account != null,
@@ -200,6 +211,21 @@ public final class PremiumIdentity {
               + "offline profile.",
           plan.username);
   }
+
+  /*? if >= 26.4 {*/
+  /*public static GameProfile verifiedJoinProfile(MinecraftServer server, String name, Plan plan) {
+    if (plan != null && plan.wantRealUuid) {
+      GameProfile real = realProfile(server, plan);
+      if (real != null) return real;
+    }
+    UUID offline = Compat.offlineUuid(name);
+    if (plan != null && plan.wantSkin && !Compat.loginValidatesProfileKey()) {
+      GameProfile skin = Compat.profileWithProperties(offline, name, plan.verified);
+      if (skin != null) return skin;
+    }
+    return new GameProfile(offline, name);
+  }
+  *//*?}*/
 
   /** The verified profile when the real uuid can be used for this join, else {@code null}. */
   private static GameProfile realProfile(MinecraftServer server, Plan plan) {

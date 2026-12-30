@@ -1,6 +1,5 @@
 package in.potenfyr.authcore.mixin;
 
-import in.potenfyr.authcore.util.ReflectCache;
 
 import in.potenfyr.authcore.models.Lobby;
 
@@ -287,7 +286,7 @@ abstract class ServerPlayNetworkHandlerMixin {
           user,
           player.connection,
           AuthCoreServer.messages.promptUserCommandExecutionNotAllowed,
-          command == null ? "?" : command.split(" ")[0].toLowerCase());
+          in.potenfyr.authcore.security.Security.commandLabel(command));
 
       ci.cancel();
     }
@@ -322,7 +321,7 @@ abstract class ServerPlayNetworkHandlerMixin {
           user,
           player.connection,
           AuthCoreServer.messages.promptUserCommandExecutionNotAllowed,
-          command == null ? "?" : command.split(" ")[0].toLowerCase());
+          in.potenfyr.authcore.security.Security.commandLabel(command));
       ci.cancel();
     }
   }
@@ -387,7 +386,6 @@ abstract class ServerPlayNetworkHandlerMixin {
     }
   }
 
-/*? if fabric || >= 1.20.2 {*/
 /*? if < 1.20.2 {*/
 /*  @Inject(
       method = "handleClientInformation(Lnet/minecraft/network/protocol/game/ServerboundClientInformationPacket;)V",
@@ -402,11 +400,12 @@ abstract class ServerPlayNetworkHandlerMixin {
   @Inject(
       method = "handleCustomPayload(Lnet/minecraft/network/protocol/game/ServerboundCustomPayloadPacket;)V",
       at = @At("HEAD"),
+      cancellable = true,
       require = 0)
   private void authCore$onCustomPayloadLegacy(
       net.minecraft.network.protocol.game.ServerboundCustomPayloadPacket packet,
       CallbackInfo ci) {
-    onPayload(packet);
+    onPayload(packet, ci);
   }
 *//*?} else {*/
   /** Client settings watchdog: real clients always send this packet right after joining. */
@@ -423,10 +422,11 @@ abstract class ServerPlayNetworkHandlerMixin {
   @Inject(
       method = "handleCustomPayload(Lnet/minecraft/network/protocol/common/ServerboundCustomPayloadPacket;)V",
       at = @At("HEAD"),
+      cancellable = true,
       require = 0)
   private void authCore$onCustomPayload(
       ServerboundCustomPayloadPacket packet, CallbackInfo ci) {
-    onPayload(packet);
+    onPayload(packet, ci);
   }
 /*?}*/
 
@@ -436,13 +436,19 @@ abstract class ServerPlayNetworkHandlerMixin {
         player.connection, "SETTINGS");
   }
 
-  private void onPayload(Object packet) {
+  private void onPayload(ServerboundCustomPayloadPacket packet, CallbackInfo ci) {
+    String channel = readChannel(packet);
+    if (channel == null) return;
+    if (AuthCoreServer.config != null && AuthCoreServer.config.session.clientGuard.blockedLobbyChannels.contains(channel)) {
+      User user = User.getUser(player);
+      if (user != null && user.isInLobby.get()) {
+        ci.cancel();
+        return;
+      }
+    }
     in.potenfyr.authcore.security.ClientGuard.Profile profile =
         in.potenfyr.authcore.security.ClientGuard.profile(player);
     if (profile == null) return;
-
-    String channel = readChannel(packet);
-    if (channel == null) return;
     String data = in.potenfyr.authcore.compat.Compat.readCustomPayloadData(packet);
 
     in.potenfyr.authcore.security.ClientGuard.recordPayload(
@@ -457,7 +463,6 @@ abstract class ServerPlayNetworkHandlerMixin {
         && data != null)
       in.potenfyr.authcore.network.AuthInterop.handleCompanion(player, data);
   }
-/*?}*/
 
   /** Command-tab-completion probing in the lobby is a reconnaissance signal. */
   @Inject(
@@ -523,19 +528,27 @@ abstract class ServerPlayNetworkHandlerMixin {
     }
   }
 
-  /**
-   * Reads the channel identifier from a custom payload packet across every version
-   * (getName on 1.20.2+, getIdentifier before that).
-   */
-  private static String readChannel(Object packet) {
-    for (String m : new String[] {"getName", "getIdentifier"}) {
+  // Use mapped accessors so the filter also works in remapped production jars.
+  private static String readChannel(ServerboundCustomPayloadPacket packet) {
+    /*? if < 1.20.2 {*/
+    /*return packet.getIdentifier().toString();
+    *//*?} else if < 1.20.5 {*/
+    /*return packet.payload().id().toString();
+    *//*?} else {*/
+    var type = packet.payload().type();
+    try {
+      return type.id().toString();
+    } catch (NoSuchMethodError otherEra) {
+      // The 1.21 range spans the ResourceLocation to Identifier return-type change.
       try {
-        Object value = in.potenfyr.authcore.util.ReflectCache.method(packet.getClass(), m).invoke(packet);
-        if (value != null) return value.toString();
+        var components = type.getClass().getRecordComponents();
+        if (components != null && components.length == 1)
+          return components[0].getAccessor().invoke(type).toString();
       } catch (ReflectiveOperationException ignored) {
-        // try the next name
+        // Unknown third-party payload shape.
       }
+      return null;
     }
-    return null;
+    /*?}*/
   }
 }

@@ -191,7 +191,7 @@ public final class ProxySupport {
    * Raw address bytes of an IPv4/IPv6 literal (4 or 16 bytes), with IPv4-mapped IPv6 collapsed
    * to 4 bytes; {@code null} for anything that is not a literal. Never resolves hostnames.
    */
-  private static byte[] addressBytes(String ip) {
+  public static byte[] addressBytes(String ip) {
     if (ip == null) return null;
     if (ip.startsWith("[") && ip.endsWith("]")) ip = ip.substring(1, ip.length() - 1);
     if (!isValidIp(ip)) return null;
