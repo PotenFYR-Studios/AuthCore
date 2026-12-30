@@ -54,7 +54,11 @@ abstract class ServerPlayNetworkHandlerMixin {
     // (bots never rotate - the human-verification observation uses this).
     in.potenfyr.authcore.security.ClientGuard.recordMove(player);
     try {
+      /*? if < 1.17 {*/
+      /*if (!Float.isNaN(packet.getYRot(Float.NaN))) {
+      *//*?} else {*/
       if (packet.hasRotation()) {
+      /*?}*/
         // Pass rotation deltas for bot-pattern detection (best-effort; some 1.16 versions
         // lack getXRot/getYRot - those fall through silently).
         try {
@@ -530,7 +534,9 @@ abstract class ServerPlayNetworkHandlerMixin {
 
   // Use mapped accessors so the filter also works in remapped production jars.
   private static String readChannel(ServerboundCustomPayloadPacket packet) {
-    /*? if < 1.20.2 {*/
+    /*? if < 1.17 {*/
+    /*return packet.getName().toString();
+    *//*?} else if < 1.20.2 {*/
     /*return packet.getIdentifier().toString();
     *//*?} else if < 1.20.5 {*/
     /*return packet.payload().id().toString();

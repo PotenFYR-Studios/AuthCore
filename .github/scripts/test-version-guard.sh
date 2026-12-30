@@ -22,9 +22,10 @@ bash "$guard"
 
 # The shared 1.21.11 job must still select the correct jar for each loader.
 plan=$(bash "$root/test/docker/run-tests.sh" --list --all)
-[ "$(wc -l <<< "$plan")" -eq 99 ]
-[ "$(cut -d'|' -f1,3 <<< "$plan" | sort -u | wc -l)" -eq 99 ]
+[ "$(wc -l <<< "$plan")" -eq 100 ]
+[ "$(cut -d'|' -f1,3 <<< "$plan" | sort -u | wc -l)" -eq 100 ]
 [ "$(cut -d'|' -f1 <<< "$plan" | sort -u | wc -l)" -eq 42 ]
+grep -Fq '1.16.5|1.16.5|forge|17|1.16.5-36.2.42|authcore-1.16.5-forge-*.jar' <<< "$plan"
 for mc in 1.17.1 1.18 1.18.1; do
   grep -Fq "$mc|1.16-1.18|forge|17|$mc-" <<< "$plan"
 done

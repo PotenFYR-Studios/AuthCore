@@ -1,6 +1,18 @@
 {
   "groups": [
     {
+      "range": "1.16.5",
+      "build": "1.16.5",
+      "loaders": ["forge"],
+      "verify": ["1.16.5"],
+      "javaMajor": 17,
+      "loaderPins": {
+        "1.16.5": {
+          "forge": "1.16.5-36.2.42"
+        }
+      }
+    },
+    {
       "range": "1.16-1.18",
       "build": "1.18.2",
       "loaders": [

@@ -96,7 +96,14 @@ abstract class ServerPlayerMixin {
         || in.potenfyr.authcore.events.EntityEvents.guardLobbyAttack(user, target)) ci.cancel();
   }
 
-  /** Prevent game mode changes for jailed/lobby users (boolean return on 1.16 through 26.x). */
+  /*? if < 1.17 {*/
+  /*@Inject(method = "setGameMode(Lnet/minecraft/world/level/GameType;)V",
+      at = @At("HEAD"), cancellable = true, require = 1)
+  private void authCore$onChangeGameMode(GameType newMode, CallbackInfo ci) {
+    if (blockGameModeChange(newMode)) ci.cancel();
+  }
+  *//*?} else {*/
+  /** Prevent game mode changes for jailed/lobby users (boolean return on 1.17 through 26.x). */
   @Inject(
       method = "setGameMode(Lnet/minecraft/world/level/GameType;)Z",
       at = @At("HEAD"),
@@ -109,6 +116,7 @@ abstract class ServerPlayerMixin {
     }
   }
 
+  /*?}*/
   /** Shared game-mode restriction check; returns true when the change must be blocked. */
   @Unique
   private boolean blockGameModeChange(GameType newMode) {

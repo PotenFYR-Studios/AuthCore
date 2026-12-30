@@ -206,8 +206,16 @@ public final class Compat {
       double z,
       float yaw,
       float pitch) {
-    /*? if < 1.19.4 {*/
-    /*// Classic shape (1.16-1.19.3): (double, double, double, float, float, Set<Relative>, int, boolean)
+    /*? if < 1.17 {*/
+    /*try {
+      player.connection.send(
+          new net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket(
+              x, y, z, yaw, pitch, java.util.Set.of(), teleportId()));
+    } catch (RuntimeException ignored) {
+      // client correction is best-effort
+    }
+    *//*?} else if < 1.19.4 {*/
+    /*// Classic shape (1.17-1.19.3): (double, double, double, float, float, Set<Relative>, int, boolean)
     try {
       player.connection.send(
           new net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket(
@@ -290,6 +298,10 @@ public final class Compat {
       double z,
       float yaw,
       float pitch) {
+    /*? if < 1.17 {*/
+    /*player.teleportTo(world, x, y, z, yaw, pitch);
+    return true;
+    *//*?} else {*/
     // 26.x: teleportTo(ServerLevel, double, double, double, Set<Relative>, float, float, boolean)
     try {
       Method m =
@@ -337,26 +349,35 @@ public final class Compat {
         return false;
       }
     }
+    /*?}*/
   }
 
   /** Reads the frozen ticks (1.17+; 0 on older versions). */
   public static int getFrozenTicks(ServerPlayer player) {
+    /*? if < 1.17 {*/
+    /*return 0;
+    *//*?} else {*/
     if (player == null) return 0;
     try {
       return player.getTicksFrozen(); // 1.17+ (powder snow); remapped per runtime
     } catch (RuntimeException | LinkageError legacy) {
       return 0;
     }
+    /*?}*/
   }
 
   /** Sets the frozen ticks (no-op on versions without the API). */
   public static void setFrozenTicks(ServerPlayer player, int ticks) {
+    /*? if < 1.17 {*/
+    /*// Powder snow was introduced in 1.17.
+    *//*?} else {*/
     if (player == null) return;
     try {
       player.setTicksFrozen(ticks);
     } catch (RuntimeException | LinkageError legacy) {
       // not available on this version
     }
+    /*?}*/
   }
 
   /**
@@ -368,6 +389,9 @@ public final class Compat {
    */
   public static void setFallDistance(net.minecraft.server.level.ServerPlayer player, double value) {
     if (player == null) return;
+    /*? if < 1.17 {*/
+    /*player.fallDistance = (float) value;
+    *//*?} else {*/
     // The common case (reset to 0) is a direct, remapped call in every era from 1.17 on.
     if (value == 0.0) {
       try {
@@ -391,6 +415,7 @@ public final class Compat {
     } catch (ReflectiveOperationException | RuntimeException ignored) {
       // best-effort - never break the unlock over a fall-distance reset
     }
+    /*?}*/
   }
 
   /**
@@ -401,6 +426,9 @@ public final class Compat {
    */
   public static double getFallDistance(net.minecraft.server.level.ServerPlayer player) {
     if (player == null) return 0.0;
+    /*? if < 1.17 {*/
+    /*return player.fallDistance;
+    *//*?} else {*/
     java.lang.reflect.Field field =
         entityField(player.getClass(), "fallDistance", "f_19789_", "field_6017");
     if (field == null) return 0.0;
@@ -414,6 +442,7 @@ public final class Compat {
     } catch (ReflectiveOperationException | RuntimeException ignored) {
       return 0.0;
     }
+    /*?}*/
   }
 
   // ------------------------------------------------------------------
@@ -564,7 +593,13 @@ public final class Compat {
   public static boolean isMountable(Entity entity) {
     if (entity == null) return false;
     try {
+      /*? if < 1.17 {*/
+      /*if (entity instanceof net.minecraft.world.entity.animal.horse.AbstractHorse
+          || entity instanceof net.minecraft.world.entity.animal.Pig
+          || entity instanceof net.minecraft.world.entity.monster.Strider) return true;
+      *//*?} else {*/
       if (entity instanceof net.minecraft.world.entity.PlayerRideable) return true;
+      /*?}*/
     } catch (LinkageError ignored) {
       // fall through
     }
@@ -1052,7 +1087,9 @@ public final class Compat {
     try {
       /*? if >= 1.21.2 {*/
       return world.getMinY();
-      /*?} else {*/
+      /*?} else if < 1.17 {*/
+      /*return 0;
+      *//*?} else {*/
       /*return world.getMinBuildHeight();
       *//*?}*/
     } catch (RuntimeException | LinkageError otherName) {
@@ -1165,8 +1202,12 @@ public final class Compat {
    */
   public static net.minecraft.network.chat.MutableComponent text(String value) {
     if (value == null) value = "";
+    /*? if < 1.17 {*/
+    /*return new net.minecraft.network.chat.TextComponent(value);
+    *//*?} else {*/
     return (net.minecraft.network.chat.MutableComponent)
         net.minecraft.network.chat.Component.nullToEmpty(value);
+    /*?}*/
   }
 
   /**
@@ -1364,6 +1405,17 @@ public final class Compat {
       int stayTicks,
       int fadeOutTicks) {
     try {
+      /*? if < 1.17 {*/
+      /*connection.send(
+          new net.minecraft.network.protocol.game.ClientboundSetTitlesPacket(
+              fadeInTicks, stayTicks, fadeOutTicks));
+      if (subtitle != null)
+        connection.send(
+            new net.minecraft.network.protocol.game.ClientboundSetTitlesPacket(net.minecraft.network.protocol.game.ClientboundSetTitlesPacket.Type.SUBTITLE, subtitle));
+      if (title != null)
+        connection.send(
+            new net.minecraft.network.protocol.game.ClientboundSetTitlesPacket(net.minecraft.network.protocol.game.ClientboundSetTitlesPacket.Type.TITLE, title));
+      *//*?} else {*/
       connection.send(
           new net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket(
               fadeInTicks, stayTicks, fadeOutTicks));
@@ -1373,17 +1425,14 @@ public final class Compat {
       if (title != null)
         connection.send(
             new net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket(title));
+      /*?}*/
       return true;
     } catch (RuntimeException err) {
       return false;
     }
   }
 
-  /** Applies bold/italic/underline/strikethrough/obfuscate to a style (direct calls -
-   * {@code withUnderlined} is the name in every era; the previous reflective lookups threw
-   * NoSuchMethodException on every call and the JVM got stuck filling the exception stack
-   * traces on the server thread - the watchdog killed the server. Direct calls never
-   * throw here. */
+  /** Use formatting codes for style setters stripped from the 1.16.5 dedicated server. */
   public static net.minecraft.network.chat.Style applyStyleFlags(
       net.minecraft.network.chat.Style style,
       boolean bold,
@@ -1392,11 +1441,19 @@ public final class Compat {
       boolean strikethrough,
       boolean obfuscate) {
     try {
+      /*? if < 1.17 {*/
+      /*if (bold) style = style.applyFormat(net.minecraft.ChatFormatting.BOLD);
+      if (italic) style = style.applyFormat(net.minecraft.ChatFormatting.ITALIC);
+      if (underline) style = style.applyFormat(net.minecraft.ChatFormatting.UNDERLINE);
+      if (strikethrough) style = style.applyFormat(net.minecraft.ChatFormatting.STRIKETHROUGH);
+      if (obfuscate) style = style.applyFormat(net.minecraft.ChatFormatting.OBFUSCATED);
+      *//*?} else {*/
       if (bold) style = style.withBold(true);
       if (italic) style = style.withItalic(true);
       if (underline) style = style.withUnderlined(true);
       if (strikethrough) style = style.withStrikethrough(true);
       if (obfuscate) style = style.withObfuscated(true);
+      /*?}*/
     } catch (RuntimeException ignored) {
       // could not apply style flags
     }
@@ -1488,7 +1545,9 @@ public final class Compat {
   /** Resolves any entity's level across every era (level() / getLevel() - never throws). */
   public static net.minecraft.world.level.Level entityLevel(net.minecraft.world.entity.Entity entity) {
     if (entity == null) return null;
-    /*? if < 1.20 {*/
+    /*? if < 1.17 {*/
+    /*return entity.level;
+    *//*?} else if < 1.20 {*/
     /*try {
       return entity.getLevel();
     } catch (Throwable ignored) {
@@ -1580,21 +1639,6 @@ public final class Compat {
     // By TYPE: the field is only called "server" in Mojang names.
     Object server = loginValue(handler, MinecraftServer.class);
     return server instanceof MinecraftServer ms ? ms : null;
-  }
-
-  /** Resolves the MinecraftServer from a command source stack or execution context. */
-  public static MinecraftServer getSourceServer(Object source) {
-    if (source == null) return null;
-    if (source instanceof MinecraftServer ms) return ms;
-    try {
-      Object srv = source.getClass().getMethod("getServer").invoke(source);
-      if (srv instanceof MinecraftServer ms) return ms;
-    } catch (Throwable ignored) {}
-    try {
-      Object srv = source.getClass().getField("server").get(source);
-      if (srv instanceof MinecraftServer ms) return ms;
-    } catch (Throwable ignored) {}
-    return null;
   }
 
   /**
@@ -2292,7 +2336,11 @@ public final class Compat {
     // Direct getYRot() (1.17+, remapped per runtime). The previous Yarn-name reflection never resolved,
     // so every limbo/restore teleport snapped the player's view to 0/0.
     try {
+      /*? if < 1.17 {*/
+      /*return player.yRot;
+      *//*?} else {*/
       return player.getYRot();
+      /*?}*/
     } catch (RuntimeException | LinkageError legacy) {
       return 0f;
     }
@@ -2304,7 +2352,11 @@ public final class Compat {
     // Direct getXRot() (1.17+, remapped per runtime). The previous Yarn-name reflection never resolved,
     // so every limbo/restore teleport snapped the player's view to 0/0.
     try {
+      /*? if < 1.17 {*/
+      /*return player.xRot;
+      *//*?} else {*/
       return player.getXRot();
+      /*?}*/
     } catch (RuntimeException | LinkageError legacy) {
       return 0f;
     }
@@ -2674,11 +2726,15 @@ public final class Compat {
     return null;
   }
 
-  /** The player inventory (direct call - {@code Player.getInventory} in every era). */
+  /** The player inventory is a field on 1.16.5. */
   public static net.minecraft.world.entity.player.Inventory getInventory(
       net.minecraft.world.entity.player.Player player) {
     try {
+      /*? if < 1.17 {*/
+      /*return player.inventory;
+      *//*?} else {*/
       return player.getInventory();
+      /*?}*/
     } catch (RuntimeException err) {
       return null;
     }
@@ -2707,11 +2763,15 @@ public final class Compat {
     }
   }
 
-  /** The player abilities (direct call - {@code Player.getAbilities} in every era). */
+  /** The player abilities are a field on 1.16.5. */
   public static net.minecraft.world.entity.player.Abilities getAbilities(
       net.minecraft.world.entity.player.Player player) {
     try {
+      /*? if < 1.17 {*/
+      /*return player.abilities;
+      *//*?} else {*/
       return player.getAbilities();
+      /*?}*/
     } catch (RuntimeException err) {
       return null;
     }
@@ -2976,6 +3036,10 @@ public final class Compat {
       // fall through to the FML / SharedConstants below
     }
     /*?}*/
+    /*? if forge && < 1.17 {*/
+    /*String versionName = net.minecraftforge.versions.mcp.MCPVersion.getMCVersion();
+    if (versionName != null && !versionName.isBlank()) return versionName;
+    *//*?}*/
     // Forge / NeoForge first: FML's VersionInfo carries the exact Minecraft
     // version and is NOT obfuscated - unlike SharedConstants, whose method names
     // are SRG-renamed on Forge runtimes, so the mojmap reflection below can

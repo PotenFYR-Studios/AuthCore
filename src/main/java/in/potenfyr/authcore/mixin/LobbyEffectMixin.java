@@ -25,6 +25,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @SuppressWarnings({"mapping", "unresolvable-target"})
 abstract class LobbyEffectMixin {
 
+  /*? if >= 1.17 {*/
   @Inject(
       method =
           "addEffect(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)Z",
@@ -38,6 +39,7 @@ abstract class LobbyEffectMixin {
     if (shouldBlock()) cir.setReturnValue(false);
   }
 
+  /*?}*/
   /** 1.16 shape (single-argument addEffect holds the logic there). */
   @Inject(
       method = "addEffect(Lnet/minecraft/world/effect/MobEffectInstance;)Z",

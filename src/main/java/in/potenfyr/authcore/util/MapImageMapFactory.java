@@ -29,7 +29,17 @@ public final class MapImageMapFactory {
   /** Creates a locked, scale-0 map item with the given map colours, or null on failure. */
   public static ItemStack createMap(ServerLevel level, byte[] colors) {
     if (level == null || colors == null || colors.length < MapImageRenderer.PIXELS) return null;
-    /*? if < 1.20.5 {*/
+    /*? if < 1.17 {*/
+    /*ItemStack stack = net.minecraft.world.item.MapItem.create(level, 0, 0, (byte) 0, false, false);
+    int id = legacyMapId(stack);
+    if (id < 0) return null;
+    String mapName = "map_" + id;
+    MapItemSavedData data = level.getMapData(mapName);
+    if (data == null) return null;
+    data.locked = true;
+    System.arraycopy(colors, 0, data.colors, 0, MapImageRenderer.PIXELS);
+    data.setDirty();
+    *//*?} else if < 1.20.5 {*/
     /*ItemStack stack = net.minecraft.world.item.MapItem.create(level, 0, 0, (byte) 0, false, false);
     int id = legacyMapId(stack);
     if (id < 0) return null;
@@ -96,7 +106,7 @@ public final class MapImageMapFactory {
 
   /** Writes all 16384 pixels into the saved data, using the accessor each runtime offers. */
   private static void writeColors(MapItemSavedData data, byte[] colors) {
-    /*? if < 1.20.5 {*/
+    /*? if >= 1.17 && < 1.20.5 {*/
     /*// 1.16.5 has no MapItemSavedData.setColor(int,int,byte) - vanilla writes the colours array
     // directly there, so try the accessor first (1.17+) and fall back to the array.
     try {
@@ -111,14 +121,14 @@ public final class MapImageMapFactory {
       }
       data.setDirty();
     }
-    *//*?} else {*/
+    *//*?} else if >= 1.20.5 {*/
     for (int i = 0; i < MapImageRenderer.PIXELS; i++) {
       data.setColor(i % MapImageRenderer.SIZE, i / MapImageRenderer.SIZE, colors[i]);
     }
     /*?}*/
   }
 
-  /*? if < 1.20.5 {*/
+  /*? if >= 1.17 && < 1.20.5 {*/
   /*
   // Returns a locked copy of the map data, or null when the runtime cannot produce one.
   //
@@ -205,7 +215,9 @@ public final class MapImageMapFactory {
     }
   }
 
-  // Legacy (1.16-1.20.4) map id lookup through the "map" NBT tag.
+  *//*?}*/
+  /*? if < 1.20.5 {*/
+  /*// Legacy (1.16-1.20.4) map id lookup through the "map" NBT tag.
   //
   // Deliberately not MapItem.getMapId(ItemStack): its return type changed from int
   // (1.16.5/1.17.1) to Integer (1.18+), and the 1.16-1.18 jar is a single build compiled against

@@ -61,6 +61,7 @@ stonecutter {
             for (it in loaders) version("$version-$it", version)
         }
 
+        mc("1.16.5", "forge")
         mc("1.18.2", "fabric", "forge")          // G1: authcore-1.16-1.18-{fabric,forge}
         mc("1.20.1", "fabric", "forge")          // G2a: authcore-1.19-1.20-{fabric,forge}
         mc("1.20.4", "forge")                    // authcore-1.20.2-1.20.4-forge (last SRG-named Forge)

@@ -421,7 +421,7 @@ public final class ActionCaptcha {
         break;
       case CHALLENGE_LOOK_UP:
         // Looking up (camera pitched towards the sky).
-        if (player.getXRot() < -40.0f) challenge.progress += dt;
+        if (in.potenfyr.authcore.compat.Compat.getPitch(player) < -40.0f) challenge.progress += dt;
         else challenge.progress = Math.max(0.0, challenge.progress - dt * 2.0);
         break;
       default:

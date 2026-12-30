@@ -1,5 +1,11 @@
 package in.potenfyr.authcore.entrypoint;
 
+/*? if forge && < 1.17 {*/
+/*import net.minecraftforge.fml.server.ServerLifecycleHooks;
+*//*?} else if forge && < 1.21 {*/
+/*import net.minecraftforge.server.ServerLifecycleHooks;
+*//*?}*/
+
 /*? if forge && < 1.21 {*/
 /*import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.common.MinecraftForge;
@@ -8,9 +14,8 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.server.ServerLifecycleHooks;
 
-// Forge (legacy, 1.17 - 1.20.4, SRG names at runtime) entrypoint - listed in META-INF/mods.toml.
+// Forge (legacy, 1.16.5 - 1.20.4, SRG names at runtime) entrypoint - listed in META-INF/mods.toml.
 // Uses the classic @SubscribeEvent + EVENT_BUS.register(...) pattern; the builds for Forge
 // 1.20.6+ use the reflective entrypoint at the bottom of this file.
 @Mod("authcore")
@@ -24,9 +29,9 @@ public class ForgeEntry {
     in.potenfyr.authcore.events.ServerEvents.nativeLeaveActive = true;
     // Forge 37 uses fmllegacy.server. Keep the vanilla tick mixin active there.
     try {
-      Class.forName("net.minecraftforge.server.ServerLifecycleHooks", false, ForgeEntry.class.getClassLoader());
+      ServerLifecycleHooks.class.getName();
       in.potenfyr.authcore.events.ServerEvents.nativeTickActive = true;
-    } catch (ClassNotFoundException legacy) {
+    } catch (NoClassDefFoundError legacy) {
       in.potenfyr.authcore.events.ServerEvents.nativeTickActive = false;
     }
 

@@ -62,6 +62,7 @@ val forgeSrgTail: Boolean = loader == "forge" && parsedVersion >= "1.20.2" && pa
 val forgeMojangEra: Boolean = loader == "forge" && parsedVersion >= "1.20.5" && parsedVersion < "26"
 val rangeLabel: String =
     when {
+        parsedVersion < "1.17" -> "1.16.5"
         parsedVersion < "1.19" -> "1.16-1.18"
         midEra -> "1.19-1.20"
         forgeSrgTail -> "1.20.2-1.20.4"
@@ -95,6 +96,7 @@ val minecraftRangeMin: String =
     }
 val minecraftRangeMax: String? =
     when {
+        parsedVersion < "1.17" -> "1.16.5"
         parsedVersion < "1.19" -> "1.18.2"
         midEra -> "1.20.1"
         forgeSrgTail -> "1.20.4"
@@ -106,9 +108,10 @@ val minecraftRange: String =
     if (modernEra && knownModernLine) ">=$minecraftRangeMin <26.4"
     else if (minecraftRangeMax == null) ">=$minecraftRangeMin"
     else ">=$minecraftRangeMin <=$minecraftRangeMax"
-// Forge 1.16.5 cannot start on Java 17, even without mods.
+// Stock Forge 1.16.5 requires extra Java 17 module options.
 val forgeMinecraftMin: String =
     when {
+        mod.isForge && parsedVersion < "1.17" -> "1.16.5"
         mod.isForge && parsedVersion < "1.19" -> "1.17.1"
         forgeMojangEra -> "1.20.6"
         else -> minecraftRangeMin
@@ -116,6 +119,7 @@ val forgeMinecraftMin: String =
 val minecraftRangeForge: String =
     if (modernEra && knownModernLine) "[$forgeMinecraftMin,26.4)"
     else if (minecraftRangeMax == null) "[$forgeMinecraftMin,)"
+    else if (forgeMinecraftMin == minecraftRangeMax) "[$forgeMinecraftMin]"
     else "[$forgeMinecraftMin,$minecraftRangeMax]"
 
 // Dependency pins of the current variant (versions/dependencies/<mc>.properties)
@@ -135,6 +139,7 @@ val variantDependencies = Properties().apply {
 //   Forge 1.20.2-1.20.4: forge 48.0.0+   Forge 1.20.6-1.21: forge 50.0.0+   Forge 26.x: forge 62.0.0+
 val forgeRange: String =
     when {
+        parsedVersion < "1.17" -> "[36.2.42,)"
         parsedVersion < "1.19" -> "[37.1.1,)"
         parsedVersion < "1.20.2" -> "[41.1.0,)" // 1.19 line
         parsedVersion < "1.20.5" -> "[48.0.0,)" // 1.20.2 line
@@ -143,6 +148,7 @@ val forgeRange: String =
     }
 val forgeLoaderRange: String =
     when {
+        parsedVersion < "1.17" -> "[36,)"
         parsedVersion < "1.19" -> "[37,)"
         parsedVersion < "1.20.2" -> "[41,)"
         parsedVersion < "1.20.5" -> "[48,)"
@@ -242,7 +248,6 @@ stonecutter {
         //   G1 (1.16-1.18): Java 17   G2 (1.19-1.21): Java 21   G3 (26.1-26.3): Java 25
         val javaMajor =
             when {
-                stonecutter.current.parsed < "1.17" -> 16
                 stonecutter.current.parsed < "1.20.5" -> 17
                 stonecutter.current.parsed < "26" -> 21
                 else -> 25
@@ -272,7 +277,7 @@ repositories {
     flatDir { dirs("$rootDir/java-jars/provided") }
 }
 
-// Forge 37-39 lack JarJar and Forge 41 cannot open nested jars on dedicated servers.
+// Forge 36-39 lack JarJar and Forge 41 cannot open nested jars on dedicated servers.
 val flatForge = mod.isForge && parsedVersion < "1.20.2"
 val bundled = if (flatForge) configurations.create("legacyForgeLibraries") {
     isTransitive = false

@@ -24,6 +24,8 @@ public final class InteractPackets {
       /*? if >= 26.1 {*/
       /*// 26.x moved melee attacks to their own packet: this one is always an interaction.
       return "INTERACT";
+      *//*?} else if < 1.17 {*/
+      /*return packet.getAction() == ServerboundInteractPacket.Action.ATTACK ? "ATTACK" : "INTERACT";
       *//*?} else {*/
       final String[] kind = {null};
       packet.dispatch(

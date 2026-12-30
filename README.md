@@ -173,6 +173,7 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 | Jar Artifact | Minecraft Versions | Loader | Target Java | Era & Architecture |
 |:---|:---|:---:|:---:|:---|
 | `authcore-1.16-1.18-fabric-<v>.jar` | **1.16.0 – 1.18.2** | Fabric | 17 | Intermediary mappings era |
+| `authcore-1.16.5-forge-<v>.jar` | **1.16.5** | Forge | 17 | Experimental, use Forge 36.2.42 and the JVM flags below |
 | `authcore-1.16-1.18-forge-<v>.jar` | **1.17.1 – 1.18.2** | Forge | 17 | Use Forge 37.1.1 on 1.17.1 |
 | `authcore-1.19-1.20-fabric-<v>.jar` | **1.19.0 – 1.20.1** | Fabric | 17 | Intermediary mappings era |
 | `authcore-1.19-1.20-forge-<v>.jar` | **1.19 – 1.20.1** | Forge | 17 | Use Forge 41.1.0 on 1.19 |
@@ -188,7 +189,17 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 | `authcore-26.4.1-neoforge-<v>.jar` | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
 
 > [!NOTE]
-> **Legacy Forge** requires Java 17. For 1.17.1 through 1.20.1, place only the matching Forge jar in `mods/`. These two jars bundle libraries directly so older servers can load them without JarJar. Replace any earlier 1.0.3 jar. Use Fabric on 1.16 through 1.17. See the [loader matrix](test/README.md#matrix) for the versions covered by the test harness.
+> **Legacy Forge** requires Java 17. Use the matching jar for 1.17.1 through 1.20.1. Use Fabric for 1.16 through 1.16.4 and for 1.17. See the [loader matrix](test/README.md#matrix) for exact versions.
+
+#### Experimental Forge 1.16.5
+
+Install Forge 36.2.42 and place only `authcore-1.16.5-forge-1.0.3.jar` from this release in `mods/` alongside your trusted mods. The broader `1.16-1.18` Forge jar starts at 1.17.1. On Java 17, launch the 1.16.5 server from its installation directory with the following command.
+
+```sh
+java -Dlog4j2.formatMsgNoLookups=true --add-exports=java.base/sun.security.util=ALL-UNNAMED --add-opens=java.base/java.util.jar=ALL-UNNAMED -jar forge-1.16.5-36.2.42.jar nogui
+```
+
+Use these flags only on this server. They grant every classpath mod access to Java internals. Test a private copy of your modpack and back up your world and accounts before deploying. Both `online-mode` settings are supported. The online test checks the session challenge and stops before account verification.
 
 > [!WARNING]
 > **Minecraft 26.4 and 26.4.1** share the experimental Java 25 jars in this checkout. The filename retains the `26.4.1` build target. For 26.4, check the jar metadata before deploying. Earlier 1.0.3 downloads only accept 26.4.1.
@@ -523,7 +534,7 @@ src/
 Gradle toolchains auto-provision **JDK 17, 21, and 25** (one per version group), so any installed JDK 17+ can launch the build. If portable JDKs are preferred, run `test/install-java-and-provided-jars.sh` to install Adoptium JDKs and the vendored proxy/API jars automatically. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer guide.
 
 ```bash
-# Build all 14 release variants (jars staged automatically into dist/)
+# Build all 15 release variants (jars staged automatically into dist/)
 ./gradlew buildAll
 
 # Build the currently active variant (1.21.11-fabric)
@@ -531,6 +542,7 @@ Gradle toolchains auto-provision **JDK 17, 21, and 25** (one per version group),
 
 # Build a specific loader and version target
 ./gradlew :1.18.2-fabric:build      # -> authcore-1.16-1.18-fabric-1.0.3.jar
+./gradlew :1.16.5-forge:build      # -> authcore-1.16.5-forge-1.0.3.jar
 ./gradlew :1.18.2-forge:build       # -> authcore-1.16-1.18-forge-1.0.3.jar
 ./gradlew :1.20.1-fabric:build      # -> authcore-1.19-1.20-fabric-1.0.3.jar
 ./gradlew :1.20.1-forge:build       # -> authcore-1.19-1.20-forge-1.0.3.jar
@@ -593,7 +605,7 @@ The Docker harness boots selected Minecraft server versions in Eclipse Temurin c
 # Execute smoke matrix across all loader targets
 test/docker/run-tests.sh --smoke
 
-# Run all 99 version and loader combinations
+# Run all 100 version and loader combinations
 test/docker/run-tests.sh --all
 
 # Run specific version brackets
@@ -610,7 +622,7 @@ Each automated test validates:
 4. Configuration generation, SQLite database initialization, and network port binding.
 5. The in-mod simulation suite (**21/21 checks**): hashing, live database, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, the map give/take lifecycle, map content/QR/captcha and crash-snapshot serialization.
 
-Six build targets produce 14 jars. The full matrix schedules 99 combinations across 42 Minecraft releases. Preview the selection with `bash test/docker/run-tests.sh --list --all` or run both 26.4.x versions with `--groups 26.4.1 --all`. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
+Seven build targets produce 15 jars. The full matrix schedules 100 combinations across 42 Minecraft releases. Preview the selection with `bash test/docker/run-tests.sh --list --all` or run both 26.4.x versions with `--groups 26.4.1 --all`. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
 
 ---
 

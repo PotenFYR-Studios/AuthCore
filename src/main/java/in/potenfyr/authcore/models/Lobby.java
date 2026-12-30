@@ -19,7 +19,11 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+/*? if < 1.17 {*/
+/*import net.minecraft.world.level.block.WoolCarpetBlock;
+*//*?} else {*/
 import net.minecraft.world.level.block.CarpetBlock;
+/*?}*/
 import net.minecraft.world.level.block.FenceBlock;
 import net.minecraft.world.level.block.HoneyBlock;
 import net.minecraft.world.level.block.LadderBlock;
@@ -42,6 +46,27 @@ import in.potenfyr.authcore.compat.Compat;
  * status, even their vehicle), safely.
  */
 public class Lobby {
+  private static boolean removed(ServerPlayer player) {
+    /*? if < 1.17 {*/
+    /*return player.removed;
+    *//*?} else {*/
+    return player.isRemoved();
+    /*?}*/
+  }
+
+  private static void restoreSaturation(ServerPlayer player, float saturation) {
+    /*? if < 1.17 {*/
+    /*// FoodData.setSaturation is stripped on the 1.16.5 dedicated server.
+    var food = player.getFoodData();
+    var tag = new net.minecraft.nbt.CompoundTag();
+    food.addAdditionalSaveData(tag);
+    tag.putFloat("foodSaturationLevel", saturation);
+    food.readAdditionalSaveData(tag);
+    *//*?} else {*/
+    player.getFoodData().setSaturation(saturation);
+    /*?}*/
+  }
+
 
   /**
    * A global registry of users currently restricted within a lobby instance, mapped by username
@@ -436,7 +461,7 @@ public class Lobby {
         if (Float.isFinite(hp) && hp > 0.0f) player.setHealth(Math.min(hp, player.getMaxHealth()));
       }
       if (o.has("food")) player.getFoodData().setFoodLevel(o.get("food").getAsInt());
-      if (o.has("saturation")) player.getFoodData().setSaturation(o.get("saturation").getAsFloat());
+      if (o.has("saturation")) restoreSaturation(player, o.get("saturation").getAsFloat());
       if (o.has("xpLevel")) player.experienceLevel = o.get("xpLevel").getAsInt();
       if (o.has("xpProgress")) player.experienceProgress = o.get("xpProgress").getAsFloat();
       if (o.has("totalXp")) player.totalExperience = o.get("totalXp").getAsInt();
@@ -955,7 +980,7 @@ public class Lobby {
             pos.getY() + 3.0,
             pos.getZ() + 1.0);
     for (ServerPlayer p : world.players()) {
-      if (p == null || p.isRemoved() || p.isSpectator()) continue;
+      if (p == null || removed(p) || p.isSpectator()) continue;
       if (p.getBoundingBox().intersects(standingBox)) return p;
     }
     return null;
@@ -1053,7 +1078,7 @@ public class Lobby {
       java.util.Map.Entry<java.util.UUID, RestoreGuard> entry = it.next();
       RestoreGuard guard = entry.getValue();
       ServerPlayer player = guard.player.get();
-      if (player == null || guard.expiresAtMs <= now || player.isRemoved() || !player.isAlive()) {
+      if (player == null || guard.expiresAtMs <= now || removed(player) || !player.isAlive()) {
         it.remove();
         continue;
       }
@@ -1755,7 +1780,7 @@ public class Lobby {
       // report of issue #11. Clamp to a living value on the CURRENT max health.
       player.setHealth(clampRestoredHealth(health, player.getMaxHealth()));
       player.getFoodData().setFoodLevel(foodLevel);
-      player.getFoodData().setSaturation(saturation);
+      restoreSaturation(player, saturation);
 
       // --- RESTORE EXPERIENCE ---
       player.experienceLevel = xpLevel;
@@ -2418,7 +2443,11 @@ public class Lobby {
       if (state.is(Blocks.BARRIER)) return false;
       return state.canOcclude()
           || state.getBlock() instanceof LeavesBlock
+          /*? if < 1.17 {*/
+          /*|| state.getBlock() instanceof WoolCarpetBlock
+          *//*?} else {*/
           || state.getBlock() instanceof CarpetBlock
+          /*?}*/
           || state.getBlock() instanceof ScaffoldingBlock
           || state.getBlock() instanceof SlimeBlock
           || state.getBlock() instanceof HoneyBlock

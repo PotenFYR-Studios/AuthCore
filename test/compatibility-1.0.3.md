@@ -41,7 +41,7 @@ beyond the build targets above.
 | Forge | 1.19.2, 1.19.4, 1.20.2, 1.20.6, 1.21.1, 1.21.5, 26.1.2, 26.2 |
 | NeoForge | 1.20.6, 1.21.1, 26.1.2, 26.2 |
 
-Forge 1.16.5 and 1.17.1 are documented platform exclusions. Other in-range
+Forge 1.16.5 and 1.17.1 were excluded from this earlier run. See the [current matrix](README.md#matrix). Other in-range
 patches, including the 1.21.6 dialog boundary, NeoForge 1.20.1 using the Forge
 jar, snapshots, BungeeCord and Velocity were not run. In particular, confirm
 that pre-1.21.6 servers using the 1.21.11 range jar fall back to chat, and

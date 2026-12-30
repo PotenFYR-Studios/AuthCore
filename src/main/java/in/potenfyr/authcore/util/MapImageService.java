@@ -300,7 +300,7 @@ public final class MapImageService {
 
   /** Real player view: the inventory slots plus one virtual offhand slot. */
   private static Slots slotsOf(ServerPlayer player) {
-    net.minecraft.world.entity.player.Inventory inventory = player.getInventory();
+    net.minecraft.world.entity.player.Inventory inventory = in.potenfyr.authcore.compat.Compat.getInventory(player);
     int inventorySize = inventory.getContainerSize();
     return new Slots() {
       @Override

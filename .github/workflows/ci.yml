@@ -61,7 +61,7 @@ env:
   # Number of released jars = number of legs in the build matrix. This is the ONLY place the
   # count lives: the merge gate and both release checks read it, and the guard job fails when
   # it disagrees with the default variants declared in settings.gradle.kts.
-  EXPECTED_JARS: 14
+  EXPECTED_JARS: 15
 
 defaults:
   run:
@@ -161,6 +161,10 @@ jobs:
       matrix:
         include:
           # Group G1: 1.16 - 1.18 (Java 17, classfile major 61)
+          - variant: 1.16.5-forge
+            group: 1.16.5
+            java: 17
+            classfile: 61
           - variant: 1.18.2-fabric
             group: 1.16-1.18
             java: 17
@@ -342,7 +346,7 @@ jobs:
           exit $STATUS
 
       - name: Verify standalone legacy Forge libraries and JDBC drivers
-        if: matrix.variant == '1.18.2-forge' || matrix.variant == '1.20.1-forge'
+        if: matrix.variant == '1.16.5-forge' || matrix.variant == '1.18.2-forge' || matrix.variant == '1.20.1-forge'
         run: |
           for JAR in release/authcore-*.jar; do
             "$JAVA_HOME_17_X64/bin/java" -cp "$JAR" test/security-src/LegacyForgeJarTest.java "$JAR"
@@ -455,6 +459,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - group: 1.16.5
+            java: 17
           - group: 1.16-1.18
             java: 17
           - group: 1.19-1.20
@@ -503,6 +509,13 @@ jobs:
           AUTHCORE_TEST_CACHE_DIR: ${{ github.workspace }}/test/docker/.cache
         run: |
           bash test/docker/run-tests.sh --groups ${{ matrix.group }} --java ${{ matrix.java }} --all
+
+      - name: Verify Forge 1.16.5 online session challenge
+        if: matrix.group == '1.16.5'
+        env:
+          AUTHCORE_TEST_CACHE_DIR: ${{ github.workspace }}/test/docker/.cache
+          AUTHCORE_ONLINE_MODE: 'true'
+        run: bash test/docker/run-tests.sh --groups 1.16.5 --all
 
       - name: Verify 26.4 and 26.4.1 strict online and hybrid login routing
         if: matrix.group == '26.4.1'

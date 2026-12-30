@@ -733,7 +733,7 @@ public class Admin {
 
       // Server mode is always taken from server.properties automatically - there is no
       // config override to validate.
-      net.minecraft.server.MinecraftServer srcServer = in.potenfyr.authcore.compat.Compat.getSourceServer(source);
+      net.minecraft.server.MinecraftServer srcServer = source.getServer();
       ServerPlayer player = in.potenfyr.authcore.compat.Compat.sourcePlayer(source);
       if (srcServer == null && player != null) {
         srcServer = in.potenfyr.authcore.compat.Compat.getServer(player);

@@ -69,8 +69,10 @@ public class Register {
                                                 getString(ctx, "confirm-password"),
                                                 getString(ctx, "2fa-code")))))
                     .then(
-                        // Add the "2fa-code" argument to the command.
+                        // Both arguments parse strings. Only one may consume the second value.
                         argument("2fa-code", string())
+                            .requires(CommandTree.require(
+                                ctx -> !AuthCoreServer.config.session.authentication.registerPasswordConfirmation))
                             .executes(
                                 ctx ->
                                     registerCommand(

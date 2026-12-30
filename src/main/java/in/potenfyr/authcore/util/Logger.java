@@ -414,7 +414,7 @@ public class Logger {
     // buttons are underlined so players recognize them as interactive.
     net.minecraft.network.chat.Style style = getStyle(payload.message);
     if (payload.message.clickCommand != null && !payload.message.clickCommand.isBlank())
-      style = style.withUnderlined(true);
+      style = in.potenfyr.authcore.compat.Compat.applyStyleFlags(style, false, false, true, false, false);
     net.minecraft.network.chat.Component component =
         in.potenfyr.authcore.compat.Compat.withClickCommand(
             in.potenfyr.authcore.compat.Compat.text(message).setStyle(style),

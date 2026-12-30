@@ -268,7 +268,13 @@ case "$LOADER" in
     is_valid_zip() { [ -f "$1" ] && unzip -Z1 "$1" >/dev/null 2>&1; }
     # Forge 1.20.3 supplies a runnable shim instead of unix_args.txt.
     SHIM="libraries/net/minecraftforge/forge/$LOADER_PIN/forge-$LOADER_PIN-shim.jar"
+    # Forge 36 launches a root jar and uses a separate vanilla server jar.
+    legacy_jar="forge-$LOADER_PIN.jar"
     critical_ok() {
+      if [ "$LOADER_PIN" = 1.16.5-36.2.42 ]; then
+        [ -d "$SERVER_DIR/libraries" ] && is_valid_zip "$legacy_jar" && is_valid_zip "minecraft_server.$MC_VERSION.jar"
+        return
+      fi
       [ -n "$(find "$SERVER_DIR/libraries" -name unix_args.txt 2>/dev/null | head -1)" ] || is_valid_zip "$SHIM" || return 1
       local f any=0
       while IFS= read -r f; do
@@ -278,6 +284,10 @@ case "$LOADER" in
       [ "$any" -eq 1 ]
     }
     clean_critical() {
+      if [ "$LOADER_PIN" = 1.16.5-36.2.42 ]; then
+        rm -f "$legacy_jar" "minecraft_server.$MC_VERSION.jar"
+        return
+      fi
       local f
       while IFS= read -r f; do is_valid_zip "$f" || rm -f "$f"; done \
         < <(find "$SERVER_DIR/libraries" \( -name 'server-*.jar' -o -name 'forge-*-server.jar' -o -name 'minecraft-server-patched-*.jar' \) 2>/dev/null)
@@ -301,7 +311,11 @@ case "$LOADER" in
       critical_ok || fail "boot-critical library jars are corrupt after two installer runs"
     fi
     UNIX_ARGS=$(find "$SERVER_DIR/libraries" -name unix_args.txt 2>/dev/null | head -1)
-    if [ -n "$UNIX_ARGS" ]; then
+    if [ "$LOADER_PIN" = 1.16.5-36.2.42 ]; then
+      launch=(--add-exports=java.base/sun.security.util=ALL-UNNAMED
+              --add-opens=java.base/java.util.jar=ALL-UNNAMED
+              -Dlog4j2.formatMsgNoLookups=true -jar "$legacy_jar")
+    elif [ -n "$UNIX_ARGS" ]; then
       launch=("@${UNIX_ARGS#"$SERVER_DIR/"}")
     else
       # The shim resolves its manifest classpath relative to the server root.
@@ -381,14 +395,17 @@ SEVERE_RE="Uncaught exception in thread|MixinInitialisationError|ModLoadingExcep
 WARN_ALLOWLIST_RE="more than one oshi\.[a-z.]*properties file on the classpath|SERVER IS RUNNING IN OFFLINE|no attempt to authenticate usernames|ability for hackers|set .online-mode. to .true.|Can't keep up|Advanced terminal features|Reference map .* could not be read|Ambiguity between arguments|is not correct|Incorrect key .* was corrected|Fabric API was not found|LanServerPinger|Warnings were found|fabric-lifecycle-events-v1|Unable to register Log4j shutdown hook|Assets URL|Honeypot listening on port|Mod file .* is missing mods.toml file|Unable to parse the boolean system property 'java\.net\.preferIPv6Addresses':system "
 ERR_ALLOWLIST_RE="Couldn't load mod:authcore pack"
 
-# Protocol 778 on 26.4 and 779 on 26.4.1. Stop at the first login response.
+# Protocol 754 on 1.16.5, 778 on 26.4 and 779 on 26.4.1. Stop at the first login response.
 # The local UUID is UUID.nameUUIDFromBytes("OfflinePlayer:LabLocal").
 login_response() (
   exec 7<>"/dev/tcp/127.0.0.1/$GAME_PORT" || return 1
   local protocol=$'\x8b\x06'
   if [ "$MC_VERSION" = 26.4 ]; then protocol=$'\x8a\x06'; fi
+  if [ "$MC_VERSION" = 1.16.5 ]; then protocol=$'\xf2\x05'; fi
   printf '\x10\x00%s\x09localhost\x63\xdd\x02' "$protocol" >&7
-  if [ "$1" = local ]; then
+  if [ "$MC_VERSION" = 1.16.5 ]; then
+    printf '\x0a\x00\x08LabLocal' >&7
+  elif [ "$1" = local ]; then
     printf '\x1a\x00\x08LabLocal\x83\x23\xe3\xb6\x23\xea\x36\x9e\xbd\x41\x39\x1a\xbb\x65\x4b\xcc' >&7
   else
     printf '\x1a\x00\x08LabClaim\x75\xad\xae\x13\xdc\x90\x41\x16\x9b\xce\x1b\x75\x83\x14\x95\x41' >&7
@@ -456,6 +473,12 @@ if [ "$STATUS" = "ready" ]; then
     if [ "${ONLINE_MODE:-false}" = true ] && [ "${AUTHCORE_HYBRID:-false}" != true ]; then local_reply=1; fi
     login_response local "$local_reply" || routes=failed
     login_response claimed 1 || routes=failed
+  elif [ "$LOADER_PIN" = 1.16.5-36.2.42 ]; then
+    if [ "${ONLINE_MODE:-false}" = true ]; then
+      login_response local 1 || routes=failed
+    else
+      login_response local 2 || routes=failed
+    fi
   fi
 
   # --- 1) mod loads successfully, no errors, no warnings ----------------------
