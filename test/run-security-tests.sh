@@ -24,7 +24,8 @@ for arg in "$@"; do
   esac
 done
 VARIANT="${VARIANT_ARG:-1.21.11-fabric}"
-[[ "$VARIANT" =~ ^[0-9.]+-(fabric|forge|neoforge)$ && -d "$REPO/versions/$VARIANT" ]] || {
+# Stonecutter generates the variant directory on the first Gradle run.
+[[ "$VARIANT" =~ ^[0-9.]+-(fabric|forge|neoforge)$ && -f "$REPO/versions/dependencies/${VARIANT%-*}.properties" ]] || {
   echo "Unknown variant: $VARIANT" >&2
   exit 1
 }
