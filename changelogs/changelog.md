@@ -12,6 +12,15 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
+### December 30 build update
+
+**Before upgrading mixed servers**, review the [login settings](https://github.com/PotenFYR-Studios/AuthCore/blob/master/README.md#login-modes-and-account-migration). Direct servers with `online-mode=true` default to strict verification. Mixed access requires explicit opt-in and a compatible login hook. Direct offline servers can use password login alongside verified Java sessions.
+
+- Added registration invitations, account import tools and permission previews.
+- Fixed credential rollback, stale login results, session revocation and SQLite backup consistency.
+- Updated pre-login command checks, Floodgate support, Vanish and Carpet integration.
+- The 11 release jars cover the supported ranges through 26.3. Minecraft 26.4.1 still requires a separate experimental build.
+
 > Follow-up to the issue #11 reopen ("I used the new version and it happened again - there
 > wasn't any death message"). Root-cause analysis of what the 1.0.2 safe-landing fix still
 > missed, the remaining restore-death holes, the limbo anchor fall/snap loop, and the
