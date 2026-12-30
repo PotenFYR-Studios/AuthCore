@@ -22,7 +22,13 @@ public class ForgeEntry {
     // Native event-bus hooks are active: the fallback mixins must not fire in parallel.
     in.potenfyr.authcore.events.ServerEvents.nativeJoinActive = true;
     in.potenfyr.authcore.events.ServerEvents.nativeLeaveActive = true;
-    in.potenfyr.authcore.events.ServerEvents.nativeTickActive = true;
+    // Forge 37 uses fmllegacy.server. Keep the vanilla tick mixin active there.
+    try {
+      Class.forName("net.minecraftforge.server.ServerLifecycleHooks", false, ForgeEntry.class.getClassLoader());
+      in.potenfyr.authcore.events.ServerEvents.nativeTickActive = true;
+    } catch (ClassNotFoundException legacy) {
+      in.potenfyr.authcore.events.ServerEvents.nativeTickActive = false;
+    }
 
     MinecraftForge.EVENT_BUS.register(ForgeEvents.class);
   }
@@ -53,7 +59,8 @@ public class ForgeEntry {
 
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent event) {
-      if (isEndTick(event) && !in.potenfyr.authcore.events.ServerEvents.fabricTickActive)
+      if (in.potenfyr.authcore.events.ServerEvents.nativeTickActive
+          && !in.potenfyr.authcore.events.ServerEvents.fabricTickActive && isEndTick(event))
         in.potenfyr.authcore.events.ServerEvents.onEndServerTick(ServerLifecycleHooks.getCurrentServer());
     }
 

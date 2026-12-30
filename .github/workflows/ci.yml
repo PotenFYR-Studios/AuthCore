@@ -341,6 +341,13 @@ jobs:
           done
           exit $STATUS
 
+      - name: Verify standalone legacy Forge libraries and JDBC drivers
+        if: matrix.variant == '1.18.2-forge' || matrix.variant == '1.20.1-forge'
+        run: |
+          for JAR in release/authcore-*.jar; do
+            "$JAVA_HOME_17_X64/bin/java" -cp "$JAR" test/security-src/LegacyForgeJarTest.java "$JAR"
+          done
+
       # Servers in range reject a jar compiled for a newer JVM with UnsupportedClassVersionError.
       # The matrix records the expected classfile major per version group (17 -> 61, 21 -> 65,
       # 25 -> 69) so a toolchain change cannot silently ship 26.3 bytecode to a 1.16 server.

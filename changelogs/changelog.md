@@ -12,10 +12,10 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
-### December 30 build update
+### December 31 build update
 
 - Fixed map creation on 1.21.2 through 1.21.4 and added compatibility for older NeoForge descriptors and custom payloads.
-- Use Fabric through 1.18.1 and on 1.19. The first two Forge jars require 1.18.2 with Forge 40.2.3+ and 1.19.1 with Forge 42.0.2+ respectively.
+- Added Forge 1.17.1, 1.18, 1.18.1 and 1.19. The first two Forge jars bundle their libraries directly. Replace the old jar in your mods folder and use Java 17.
 
 **Before upgrading mixed servers**, review the [login settings](https://github.com/PotenFYR-Studios/AuthCore/blob/master/README.md#login-modes-and-account-migration). Direct servers with `online-mode=true` default to strict verification. Mixed access requires explicit opt-in and a compatible login hook. Direct offline servers can use password login alongside verified Java sessions.
 
@@ -23,7 +23,7 @@ All notable changes to AuthCore, from the first alpha to the current release.
 - Fixed credential rollback, stale login results, session revocation and SQLite backup consistency.
 - Updated pre-login command checks, Floodgate support, Vanish and Carpet integration.
 - This release contains 14 jars. For **Minecraft 26.4 and 26.4.1**, choose the experimental `authcore-26.4.1` jar for Fabric, Forge or NeoForge and use Java 25. The 26.1 through 26.3 jars use an older login protocol.
-- The Docker harness now covers 95 combinations across 42 Minecraft releases in six build groups. Use `bash test/docker/run-tests.sh --list --all` to preview the matrix without starting Docker.
+- The Docker harness now covers 99 combinations across 42 Minecraft releases in six build groups. Use `bash test/docker/run-tests.sh --list --all` to preview the matrix without starting Docker.
 
 > Follow-up to the issue #11 reopen ("I used the new version and it happened again - there
 > wasn't any death message"). Root-cause analysis of what the 1.0.2 safe-landing fix still
@@ -121,9 +121,7 @@ Logic:
   event listeners reflectively because Forge replaced its event bus at 1.21.6.
 - Every new jar is booted on real Forge servers by the host-test harness: 1.20.2, 1.20.4, 1.20.6,
   1.21.1, 1.21.5, 1.21.11, 26.1.2, 26.2 and 26.3.
-- **Not supported, by Forge's own limits:** Forge 1.16.x cannot start on Java 17, which AuthCore
-  requires, and Forge 1.17.x cannot load a mod's bundled libraries (jar-in-jar arrived in 1.18).
-  The Fabric jar covers 1.16 and 1.17.
+- The December 31 update added support for Forge 1.17.1. Forge 1.16.x still requires an older JVM.
 
 ### Fixed - found while booting the Forge jars on every version (2026-11-13)
 

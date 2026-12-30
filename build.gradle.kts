@@ -12,11 +12,14 @@
 // third-party libraries and loader-specific extras.
 // ============================================================================
 
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import net.fabricmc.loom.task.RemapJarTask
 import gg.meza.stonecraft.mod
 import java.util.Properties
 
 plugins {
     id("gg.meza.stonecraft")
+    id("com.gradleup.shadow") version "9.6.1" apply false
 }
 
 // ----------------------------------------------------------------------------
@@ -103,25 +106,16 @@ val minecraftRange: String =
     if (modernEra && knownModernLine) ">=$minecraftRangeMin <26.4"
     else if (minecraftRangeMax == null) ">=$minecraftRangeMin"
     else ">=$minecraftRangeMin <=$minecraftRangeMax"
-// Legacy Forge is narrower than the Fabric jar of the same group - the G1 jar can only load on
-// Forge 1.18.2. Older releases have platform limits confirmed on real servers:
-//   - Forge 1.16.5 cannot start on Java 17 at all (a pristine 36.2.42 server dies in ModLauncher
-//     with an IllegalAccessError), and this code base is Java 17.
-//   - Forge 1.17.1 through 1.18.1 cannot load the bundled Configurate libraries.
-//     Forge added Jar-in-Jar in 40.1.60 and fixed mixin loading with it in 40.2.3.
-// Declaring [1.16,1.18.2] let FML accept the jar there and crash instead of reporting the
-// unsupported version cleanly.
+// Forge 1.16.5 cannot start on Java 17, even without mods.
 val forgeMinecraftMin: String =
     when {
-        mod.isForge && parsedVersion < "1.19" -> "1.18.2"
-        mod.isForge && midEra -> "1.19.1"
+        mod.isForge && parsedVersion < "1.19" -> "1.17.1"
         forgeMojangEra -> "1.20.6"
         else -> minecraftRangeMin
     }
 val minecraftRangeForge: String =
     if (modernEra && knownModernLine) "[$forgeMinecraftMin,26.4)"
     else if (minecraftRangeMax == null) "[$forgeMinecraftMin,)"
-    else if (minecraftRangeMax == forgeMinecraftMin) "[$forgeMinecraftMin]"
     else "[$forgeMinecraftMin,$minecraftRangeMax]"
 
 // Dependency pins of the current variant (versions/dependencies/<mc>.properties)
@@ -135,22 +129,22 @@ val variantDependencies = Properties().apply {
 // resolves the exact supported range. IMPORTANT: the minimum is the FIRST version that
 // supports the group's LOWEST Minecraft version - never the build target, otherwise a
 // server on an in-range version (e.g. 26.1 with the 26.3-built jar) is rejected.
-//   G1 (1.16-1.18): Forge 40.2.3+ for jar-in-jar with mixins
-//   G2 (1.19-1.21): Forge 42.0.2+ (dedicated server JarJar fix), neoforge 20.2.59-beta+ (1.20.2 line)
+//   G1 (1.16-1.18): Forge 37.1.1+ (1.17.1)
+//   G2 (1.19-1.21): Forge 41.1.0+ (1.19), neoforge 20.2.59-beta+ (1.20.2 line)
 //   G3 (26.1-26.3): neoforge 26.1.0+ (26.1 line)
 //   Forge 1.20.2-1.20.4: forge 48.0.0+   Forge 1.20.6-1.21: forge 50.0.0+   Forge 26.x: forge 62.0.0+
 val forgeRange: String =
     when {
-        parsedVersion < "1.19" -> "[40.2.3,)"
-        parsedVersion < "1.20.2" -> "[42.0.2,)" // 1.19.1 line
+        parsedVersion < "1.19" -> "[37.1.1,)"
+        parsedVersion < "1.20.2" -> "[41.1.0,)" // 1.19 line
         parsedVersion < "1.20.5" -> "[48.0.0,)" // 1.20.2 line
         parsedVersion < "26" -> "[50.0.0,)" // 1.20.6 line
         else -> "[62.0.0,)" // 26.1 line
     }
 val forgeLoaderRange: String =
     when {
-        parsedVersion < "1.19" -> "[40,)"
-        parsedVersion < "1.20.2" -> "[42,)"
+        parsedVersion < "1.19" -> "[37,)"
+        parsedVersion < "1.20.2" -> "[41,)"
         parsedVersion < "1.20.5" -> "[48,)"
         parsedVersion < "26" -> "[50,)"
         else -> "[62,)"
@@ -278,25 +272,30 @@ repositories {
     flatDir { dirs("$rootDir/java-jars/provided") }
 }
 
-val shaded: Configuration = configurations.include.get()
+// Forge 37-39 lack JarJar and Forge 41 cannot open nested jars on dedicated servers.
+val flatForge = mod.isForge && parsedVersion < "1.20.2"
+val bundled = if (flatForge) configurations.create("legacyForgeLibraries") {
+    isTransitive = false
+    isCanBeConsumed = false
+} else configurations.include.get()
 
 dependencies {
     // Fabric loader + API are wired by Stonecraft from versions/dependencies
     // (the full fabric-api jar already contains every module, e.g. entity events).
 
-    // --- shaded runtime libraries (bundled inside the jar) -------------------
-    // Loom's `include` configuration bundles the dependency into the jar; the
-    // `!!` unwraps the nullable Dependency returned by the Kotlin DSL accessor.
-    implementation(include("com.mysql:mysql-connector-j:${property("mysql_version")}")!!)
-    implementation(include("org.xerial:sqlite-jdbc:${property("sqlite_version")}")!!)
-    implementation(include("org.postgresql:postgresql:${property("postgres_version")}")!!)
-    implementation(include("redis.clients:jedis:${property("jedis_version")}")!!)
-    implementation(include("org.apache.commons:commons-pool2:${property("commons_pool2_version")}")!!)
-    implementation(include("org.bouncycastle:bcpkix-jdk18on:${property("bouncycastle_version")}")!!)
-    implementation(include("org.bouncycastle:bcprov-jdk18on:${property("bouncycastle_version")}")!!)
-    // bcpkix's module-info requires the org.bouncycastle.util module - forge 1.18.x
-    // resolves the jar-in-jar dependencies through JPMS and fails without it.
-    implementation(include("org.bouncycastle:bcutil-jdk18on:${property("bouncycastle_version")}")!!)
+    fun bundle(coordinates: String) {
+        implementation(add(bundled.name, coordinates)!!)
+    }
+
+    bundle("com.mysql:mysql-connector-j:${property("mysql_version")}")
+    bundle("org.xerial:sqlite-jdbc:${property("sqlite_version")}")
+    bundle("org.postgresql:postgresql:${property("postgres_version")}")
+    bundle("redis.clients:jedis:${property("jedis_version")}")
+    bundle("org.apache.commons:commons-pool2:${property("commons_pool2_version")}")
+    bundle("org.bouncycastle:bcpkix-jdk18on:${property("bouncycastle_version")}")
+    bundle("org.bouncycastle:bcprov-jdk18on:${property("bouncycastle_version")}")
+    // bcpkix also needs bcutil when Forge resolves nested jars through JPMS.
+    bundle("org.bouncycastle:bcutil-jdk18on:${property("bouncycastle_version")}")
     // Forge AND NeoForge resolve nested jars through the JPMS module layer, where the game
     // already provides a com.google.gson module - a second one makes the layer ambiguous
     // ("Module mysql.connector.j reads more than one module named com.google.gson") and the
@@ -305,17 +304,17 @@ dependencies {
     // stays on the compile classpath via Minecraft itself). Jedis also pulls gson in as a
     // TRANSITIVE dependency of the include set, so the whole configuration excludes it.
     if (!(mod.isForge || mod.isNeoforge)) {
-        implementation(include("com.google.code.gson:gson:${property("gson_version")}")!!)
-    } else {
-        configurations.include.get().exclude(group = "com.google.code.gson", module = "gson")
+        bundle("com.google.code.gson:gson:${property("gson_version")}")
+    } else if (!flatForge) {
+        bundled.exclude(group = "com.google.code.gson", module = "gson")
     }
-    implementation(include("net.kyori:option:${property("option_version")}")!!)
-    implementation(include("io.leangen.geantyref:geantyref:${property("geantyref_version")}")!!)
-    implementation(include("org.jetbrains.kotlin:kotlin-stdlib:${property("kotlin_version")}")!!)
-    implementation(include("org.spongepowered:configurate-core:${property("configurate_core_version")}")!!)
-    implementation(include("org.spongepowered:configurate-hocon:${property("configurate_hocon_version")}")!!)
-    implementation(include("com.password4j:password4j:${property("password4j_version")}")!!)
-    implementation(include("com.j256.two-factor-auth:two-factor-auth:${property("two_factor_auth_version")}")!!)
+    bundle("net.kyori:option:${property("option_version")}")
+    bundle("io.leangen.geantyref:geantyref:${property("geantyref_version")}")
+    if (!flatForge) bundle("org.jetbrains.kotlin:kotlin-stdlib:${property("kotlin_version")}")
+    bundle("org.spongepowered:configurate-core:${property("configurate_core_version")}")
+    bundle("org.spongepowered:configurate-hocon:${property("configurate_hocon_version")}")
+    bundle("com.password4j:password4j:${property("password4j_version")}")
+    bundle("com.j256.two-factor-auth:two-factor-auth:${property("two_factor_auth_version")}")
 
     // --- compile-only APIs (provided by the server, never bundled) ------------
     // Floodgate (Geyser) integration is fully reflective (Class.forName in
@@ -390,6 +389,29 @@ if (mod.isForge && modernEra) {
 if (mod.isForge) {
     tasks.withType<Jar>().configureEach {
         manifest { attributes("MixinConfigs" to "authcore.server.mixins.json") }
+    }
+}
+
+if (flatForge) {
+    val legacyJar = tasks.register<ShadowJar>("legacyForgeJar") {
+        from(sourceSets.main.get().output)
+        destinationDirectory.set(layout.buildDirectory.dir("devlibs"))
+        archiveClassifier.set("legacy")
+        configurations.set(listOf(bundled))
+        // SecureJarHandler opens META-INF/versions whenever Multi-Release is true.
+        addMultiReleaseAttribute.set(false)
+        exclude("META-INF/versions/**", "module-info.class", "META-INF/*.SF", "META-INF/*.RSA", "META-INF/*.DSA")
+        filesMatching("META-INF/services/**") { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+        mergeServiceFiles()
+        // Keep SQLite's JNI package intact. Isolate the other packages from modpack libraries.
+        for (pkg in listOf("org.spongepowered.configurate", "io.leangen.geantyref", "net.kyori.option",
+                "com.password4j", "com.j256", "redis.clients", "org.apache.commons.pool2",
+                "org.bouncycastle", "com.mysql", "org.postgresql")) {
+            relocate(pkg, "in.potenfyr.authcore.libs.$pkg")
+        }
+    }
+    tasks.named<RemapJarTask>("remapJar") {
+        inputFile.set(legacyJar.flatMap { it.archiveFile })
     }
 }
 

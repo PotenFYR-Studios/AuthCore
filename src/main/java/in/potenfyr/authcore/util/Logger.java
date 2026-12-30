@@ -23,15 +23,11 @@ public class Logger {
   /** Thread-local user context set by the send methods for placeholder resolution. */
   private final ThreadLocal<User> lastUser = new ThreadLocal<>();
 
-  /**
-   * True when the runtime classpath provides slf4j. Modern Fabric setups bundle slf4j, but some
-   * environments do not - AuthCore must boot there too.
-   */
+  /** Forge 37-39 ship the SLF4J API without a provider. Its no-op logger drops all output. */
   private static boolean isSlf4jAvailable() {
     try {
-      Class.forName("org.slf4j.LoggerFactory");
-      return true;
-    } catch (Throwable err) {
+      return !(LoggerFactory.getILoggerFactory() instanceof org.slf4j.helpers.NOPLoggerFactory);
+    } catch (LinkageError | RuntimeException err) {
       return false;
     }
   }

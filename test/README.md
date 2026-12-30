@@ -104,7 +104,7 @@ per-loader mixin targets are exercised on every selected version.
 ```bash
 test/build.sh                        # jars first (or --jar <path>)
 test/docker/run-tests.sh             # smoke: every group's BUILD target (14 runs)
-test/docker/run-tests.sh --all       # all 95 combinations
+test/docker/run-tests.sh --all       # all 99 combinations
 test/docker/run-tests.sh --list --all  # preview without Docker or built jars
 test/docker/run-tests.sh --list --versions 1.20.3,1.21.8,26.4
 test/docker/run-tests.sh --groups 1.20.2-1.21 --loaders fabric
@@ -121,17 +121,17 @@ server logs (`logs/<mc>-<loader>/`), with `latest.md`/`latest.json` copies at
 
 ## Matrix
 
-The six build targets produce 14 jars. `--all` schedules **95 combinations across 42 Minecraft releases**. Fabric covers all 42, Forge covers 29 and NeoForge covers 24. CI runs the full matrix before publication. Use `--versions` to select a subset. See [versions.json](docker/versions.json) for exact loader pins.
+The six build targets produce 14 jars. `--all` schedules **99 combinations across 42 Minecraft releases**. Fabric covers all 42, Forge covers 33 and NeoForge covers 24. CI runs the full matrix before publication. Use `--versions` to select a subset. See [versions.json](docker/versions.json) for exact loader pins.
 
 | Group | Target | Fabric | Forge | NeoForge | Java | Cases |
 |:------|:-------|:-------|:------|:---------|-----:|------:|
-| 1.16-1.18 | 1.18.2 | 1.16 through 1.18.2 | 1.18.2 | - | 17 | 12 |
-| 1.19-1.20 | 1.20.1 | 1.19 through 1.20.1 | 1.19.1 through 1.20.1 | - | 17 | 13 |
+| 1.16-1.18 | 1.18.2 | 1.16 through 1.18.2 | 1.17.1 through 1.18.2 | - | 17 | 15 |
+| 1.19-1.20 | 1.20.1 | 1.19 through 1.20.1 | 1.19 through 1.20.1 | - | 17 | 14 |
 | 1.20.2-1.20.4 | 1.20.4 | - | 1.20.2 through 1.20.4 | - | 17 | 3 |
 | 1.20.2-1.21 | 1.21.11 | 1.20.2 through 1.21.11 | 1.20.6 through 1.21.11 except 1.21.2 | 1.20.2 through 1.21.11 | 21 | 46 |
 | 26.1-26.3 | 26.3 | 26.1 through 26.3 | 26.1 through 26.3 | 26.1 through 26.3 | 25 | 15 |
 | 26.4.1 | 26.4.1 | 26.4 and 26.4.1 | 26.4 and 26.4.1 | 26.4 and 26.4.1 | 25 | 6 |
 
-Forge 1.16.5 fails on Java 17. Forge 1.17 through 1.18.1 cannot load the bundled libraries, and the 1.19 dedicated server lacks a working JarJar filesystem provider. Use Fabric on those releases. The Forge jars require at least 40.2.3 on 1.18.2 and 42.0.2 on 1.19.1.
+The 1.18.2 and 1.20.1 Forge builds package libraries directly because Forge 37 through 39 lack JarJar and Forge 41 fails to open nested jars on dedicated servers. CI runs `LegacyForgeJarTest.java` on Java 17 with just the finished jar to check the manifest, Configurate, all three JDBC drivers and an in-memory SQLite query. Forge 1.16.5 fails on Java 17 and Forge has no release for 1.17.
 
 The login flow changed in 1.20.2 and Forge switched from SRG to Mojang names in 1.20.6. The 1.21.11 group shares a test job across loaders while keeping the narrower `1.20.6-1.21` Forge filename. `--groups 1.20.6-1.21` still selects only Forge. For Forge 1.20.2 through 1.20.4, use `--groups 1.20.2-1.20.4`. The `26.4.1` group tests protocols 778 and 779 with `--all`.
