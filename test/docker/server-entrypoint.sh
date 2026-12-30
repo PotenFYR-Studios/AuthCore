@@ -616,12 +616,8 @@ if [ "$STATUS" = "ready" ]; then
   DBF="$SERVER_DIR/config/authcore/database/authCore-db.sqlite"
   [ -f "$DBF" ] && cat "$DBF" "$DBF-wal" 2>/dev/null | grep -aq "idx_users_lower_username" && chk_db=1
 
-  # Banner version line (loader-independent): "  Version          : 1.0.0".
-  # Fabric additionally prints "- authcore 1.0.0" in the loader mod list - either
-  # source proves the jar identity.
-  AUTHCORE_DETECTED=$(sed -n 's/.*Version[[:space:]]*:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "$LOG" | head -1)
-  [ -z "$AUTHCORE_DETECTED" ] && AUTHCORE_DETECTED=$(sed -n 's/.*Version[[:space:]]*:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "$CONSOLE" | head -1)
-  [ -z "$AUTHCORE_DETECTED" ] && AUTHCORE_DETECTED=$(sed -n 's/.*- authcore \([0-9][0-9.]*\).*/\1/p' "$LOG" | head -1)
+  # The Forge installer prints "MC Version:" before AuthCore starts. Read only our banner.
+  AUTHCORE_DETECTED=$(sed -n '/AuthCore - The Fortress Framework/,$s/.*  Version[[:space:]]*:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "$LOG" "$CONSOLE" | head -1)
   BOOT_SEC=$(sed -n 's/.*Done (\([0-9.]*\)s).*/\1/p' "$LOG" | head -1)
   AUTH_START_MS=$(sed -n 's/.*AuthCore started in \([0-9]*\) ms.*/\1/p' "$LOG" | head -1)
   [ -z "$AUTH_START_MS" ] && AUTH_START_MS=$(sed -n 's/.*AuthCore started in \([0-9]*\) ms.*/\1/p' "$CONSOLE" | head -1)
