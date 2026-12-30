@@ -104,16 +104,17 @@ val minecraftRange: String =
     else if (minecraftRangeMax == null) ">=$minecraftRangeMin"
     else ">=$minecraftRangeMin <=$minecraftRangeMax"
 // Legacy Forge is narrower than the Fabric jar of the same group - the G1 jar can only load on
-// Forge 1.18.x. Both older lines are platform limits, checked on real servers:
+// Forge 1.18.2. Older releases have platform limits confirmed on real servers:
 //   - Forge 1.16.5 cannot start on Java 17 at all (a pristine 36.2.42 server dies in ModLauncher
 //     with an IllegalAccessError), and this code base is Java 17.
-//   - Forge 1.17.1 starts on Java 17 but has no jar-in-jar support (added in 1.18), so none of
-//     the bundled libraries are visible: "NoClassDefFoundError: org/spongepowered/configurate/...".
+//   - Forge 1.17.1 through 1.18.1 cannot load the bundled Configurate libraries.
+//     Forge added Jar-in-Jar in 40.1.60 and fixed mixin loading with it in 40.2.3.
 // Declaring [1.16,1.18.2] let FML accept the jar there and crash instead of reporting the
 // unsupported version cleanly.
 val forgeMinecraftMin: String =
     when {
-        mod.isForge && parsedVersion < "1.19" -> "1.18"
+        mod.isForge && parsedVersion < "1.19" -> "1.18.2"
+        mod.isForge && midEra -> "1.19.1"
         forgeMojangEra -> "1.20.6"
         else -> minecraftRangeMin
     }
@@ -133,22 +134,22 @@ val variantDependencies = Properties().apply {
 // resolves the exact supported range. IMPORTANT: the minimum is the FIRST version that
 // supports the group's LOWEST Minecraft version - never the build target, otherwise a
 // server on an in-range version (e.g. 26.1 with the 26.3-built jar) is rejected.
-//   G1 (1.16-1.18): forge 38.0.0+ (1.18 line - see minecraftRangeForge: older Forge cannot load it)
-//   G2 (1.19-1.21): forge 41.1.0+ (1.19 line), neoforge 20.2.59-beta+ (1.20.2 line)
+//   G1 (1.16-1.18): Forge 40.2.3+ for jar-in-jar with mixins
+//   G2 (1.19-1.21): Forge 42.0.2+ (dedicated server JarJar fix), neoforge 20.2.59-beta+ (1.20.2 line)
 //   G3 (26.1-26.3): neoforge 26.1.0+ (26.1 line)
 //   Forge 1.20.2-1.20.4: forge 48.0.0+   Forge 1.20.6-1.21: forge 50.0.0+   Forge 26.x: forge 62.0.0+
 val forgeRange: String =
     when {
-        parsedVersion < "1.19" -> "[38.0.0,)"
-        parsedVersion < "1.20.2" -> "[41.0.0,)" // 1.19 line
+        parsedVersion < "1.19" -> "[40.2.3,)"
+        parsedVersion < "1.20.2" -> "[42.0.2,)" // 1.19.1 line
         parsedVersion < "1.20.5" -> "[48.0.0,)" // 1.20.2 line
         parsedVersion < "26" -> "[50.0.0,)" // 1.20.6 line
         else -> "[62.0.0,)" // 26.1 line
     }
 val forgeLoaderRange: String =
     when {
-        parsedVersion < "1.19" -> "[38,)"
-        parsedVersion < "1.20.2" -> "[40,)"
+        parsedVersion < "1.19" -> "[40,)"
+        parsedVersion < "1.20.2" -> "[42,)"
         parsedVersion < "1.20.5" -> "[48,)"
         parsedVersion < "26" -> "[50,)"
         else -> "[62,)"
@@ -223,7 +224,7 @@ modSettings {
             // levels below are the ones every Forge endpoint of each jar boots with.
             "mixinCompatibilityLevel" to
                 when {
-                    forgeMojangEra -> "JAVA_17"
+                    forgeMojangEra || (mod.isNeoforge && !modernEra) -> "JAVA_17"
                     mod.isForge && modernEra -> "JAVA_21"
                     stonecutter.current.parsed < "1.17" -> "JAVA_16"
                     stonecutter.current.parsed < "1.20.5" -> "JAVA_17"

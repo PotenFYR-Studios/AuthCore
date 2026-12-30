@@ -238,16 +238,7 @@ for ((gi=0; gi<NGROUPS; gi++)); do
   JMAJOR=$(jqw -r '.javaMajor' <<<"$GROUP")
   JAVA_FILTER_OK "$JMAJOR" || continue
 
-  SCAN=$(jqw -r '.scanPattern // empty' <<<"$GROUP")
-  # version list priority: --versions > --smoke (build target) > verify list
-  if [ -n "$VERSIONS" ]; then
-    VLIST=""
-    for cand in ${VERSIONS//,/ }; do
-      if [ "$cand" = "$BUILD" ] || ([ -n "$SCAN" ] && [[ "$cand" =~ $SCAN ]]); then
-        VLIST="$VLIST $cand"
-      fi
-    done
-  elif [ "$MODE" = "smoke" ]; then
+  if [ -z "$VERSIONS" ] && [ "$MODE" = smoke ]; then
     VLIST="$BUILD"
   else
     VLIST=$(jqw -r '.verify | join(" ")' <<<"$GROUP")
@@ -263,6 +254,7 @@ for ((gi=0; gi<NGROUPS; gi++)); do
 
     JARPATH=""
     for MC in $VLIST; do
+      if [ -n "$VERSIONS" ] && [[ ",$VERSIONS," != *",$MC,"* ]]; then continue; fi
       PIN=""
       if [ "$LOADER" != "fabric" ]; then
         PIN=$(jqw -r --arg mc "$MC" --arg ld "$LOADER" '.loaderPins[$mc][$ld] // empty' <<<"$GROUP")
@@ -270,18 +262,6 @@ for ((gi=0; gi<NGROUPS; gi++)); do
           SKIPS+=("$MC|$RANGE|$LOADER|no $LOADER pin for Minecraft $MC in this jar range")
           continue
         fi
-      fi
-      # Forge before 1.18 is a platform limit, not a harness gap (both checked on real servers):
-      #   1.16.5 - a pristine Forge server (36.2.42, no mods) dies on Java 17 with an
-      #            IllegalAccessError in ModLauncher, and the AuthCore jars are Java 17 bytecode
-      #   1.17.1 - Forge has no jar-in-jar support before 1.18, so the bundled libraries are
-      #            not visible (NoClassDefFoundError: org/spongepowered/configurate/...)
-      # Skip with a clear note instead of failing the matrix.
-      if [ "$LOADER" = "forge" ]; then
-        case "$MC" in
-          1.16.5) SKIPS+=("$MC|$RANGE|$LOADER|Forge 1.16.5 cannot start on Java 17 (the runtime this jar requires) - use the Fabric jar on 1.16.x"); continue ;;
-          1.17.1) SKIPS+=("$MC|$RANGE|$LOADER|Forge 1.17.1 has no jar-in-jar support (added in Forge 1.18), so the bundled libraries cannot load - use the Fabric jar on 1.17.x"); continue ;;
-        esac
       fi
       # Only require jars that actually have an eligible server in this selection.
       if [ -z "$JARPATH" ]; then

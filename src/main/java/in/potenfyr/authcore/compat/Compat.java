@@ -2873,6 +2873,34 @@ public final class Compat {
     return java.nio.file.Paths.get("config");
   }
 
+  /*? if >= 1.20.5 {*/
+  // Keep the 1.20.5+ Type reference out of Mixin's class scan on 1.20.2-4.
+  public static String payloadChannel(net.minecraft.network.protocol.common.custom.CustomPacketPayload payload) {
+    try {
+      var mapped = payload.type();
+      return mapped.id().toString();
+    } catch (NoSuchMethodError | NoClassDefFoundError otherEra) {
+      try {
+        // Before 1.20.5 the payload itself supplied id(). Fabric uses intermediary names.
+        var api = net.minecraft.network.protocol.common.custom.CustomPacketPayload.class;
+        for (Method method : api.getMethods()) {
+          String name = method.getName();
+          if (name.equals("id") || name.equals("comp_1678"))
+            return method.invoke(payload).toString();
+        }
+        // Before 1.21.11 Type.id() returned ResourceLocation instead of Identifier.
+        Object type = payload.type();
+        var components = type.getClass().getRecordComponents();
+        if (components != null && components.length == 1)
+          return components[0].getAccessor().invoke(type).toString();
+      } catch (ReflectiveOperationException | LinkageError ignored) {
+        // Unknown third-party payload shape.
+      }
+      return null;
+    }
+  }
+  /*?}*/
+
   /**
    * Best-effort raw payload read from a custom-payload packet across every version:
    * ByteBuf via getData() on 1.16 - 1.20.4, the record payload (payload() -> data()) on

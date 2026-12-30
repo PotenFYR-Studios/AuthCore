@@ -181,7 +181,6 @@ online-mode=${ONLINE_MODE:-false}
 server-port=$SERVER_PORT
 motd=AuthCore host compatibility test
 level-type=flat
-generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}
 spawn-protection=0
 view-distance=4
 max-players=5
@@ -193,6 +192,10 @@ network-compression-threshold=-1
 gamemode=survival
 hardcore=false
 EOF
+# Older flat-world codecs require a different structures field. Use their defaults.
+if [[ ! "$MC_VERSION" =~ ^1\.1[678](\.|$) ]]; then
+  echo 'generator-settings={"biome":"minecraft:plains","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},{"block":"minecraft:grass_block","height":1}]}' >> "$SERVER_DIR/server.properties"
+fi
 if [[ "$MC_VERSION" == 26.4 || "$MC_VERSION" == 26.4.1 ]]; then
   # 26.4.x defaults to a whitelist. Allow only the synthetic local account.
   echo '[{"uuid":"8323e3b6-23ea-369e-bd41-391abb654bcc","name":"LabLocal"}]' > "$SERVER_DIR/whitelist.json"
@@ -262,8 +265,10 @@ case "$LOADER" in
     # "zip END header not found". Scan only the boot-critical jars.
     # ZIP comments can follow the end record. Check the directory instead of a fixed offset.
     is_valid_zip() { [ -f "$1" ] && unzip -Z1 "$1" >/dev/null 2>&1; }
+    # Forge 1.20.3 supplies a runnable shim instead of unix_args.txt.
+    SHIM="libraries/net/minecraftforge/forge/$LOADER_PIN/forge-$LOADER_PIN-shim.jar"
     critical_ok() {
-      [ -n "$(find "$SERVER_DIR/libraries" -name unix_args.txt 2>/dev/null | head -1)" ] || return 1
+      [ -n "$(find "$SERVER_DIR/libraries" -name unix_args.txt 2>/dev/null | head -1)" ] || is_valid_zip "$SHIM" || return 1
       local f any=0
       while IFS= read -r f; do
         any=1
@@ -295,13 +300,16 @@ case "$LOADER" in
       critical_ok || fail "boot-critical library jars are corrupt after two installer runs"
     fi
     UNIX_ARGS=$(find "$SERVER_DIR/libraries" -name unix_args.txt 2>/dev/null | head -1)
-    [ -n "$UNIX_ARGS" ] || fail "no unix_args.txt found after install"
-    REL_ARGS=${UNIX_ARGS#"$SERVER_DIR/"}
-    echo "booting with $REL_ARGS"
-    # The @file ends with the game class, so JVM memory flags must come BEFORE it
-    # (or via JAVA_TOOL_OPTIONS, which the JVM appends after everything else).
+    if [ -n "$UNIX_ARGS" ]; then
+      launch=("@${UNIX_ARGS#"$SERVER_DIR/"}")
+    else
+      # The shim resolves its manifest classpath relative to the server root.
+      cp "$SHIM" forge-shim.jar || fail "cannot stage Forge shim"
+      launch=(-jar forge-shim.jar)
+    fi
+    echo "booting with ${launch[*]}"
     export JAVA_TOOL_OPTIONS="$JVM_ARGS"
-    java @$REL_ARGS nogui < "$FIFO" >> "$CONSOLE" 2>&1 &
+    java "${launch[@]}" nogui < "$FIFO" >> "$CONSOLE" 2>&1 &
     ;;
 esac
 JAVA_PID=$!

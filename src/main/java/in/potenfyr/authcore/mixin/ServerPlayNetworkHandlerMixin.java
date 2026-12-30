@@ -535,20 +535,7 @@ abstract class ServerPlayNetworkHandlerMixin {
     *//*?} else if < 1.20.5 {*/
     /*return packet.payload().id().toString();
     *//*?} else {*/
-    var type = packet.payload().type();
-    try {
-      return type.id().toString();
-    } catch (NoSuchMethodError otherEra) {
-      // The 1.21 range spans the ResourceLocation to Identifier return-type change.
-      try {
-        var components = type.getClass().getRecordComponents();
-        if (components != null && components.length == 1)
-          return components[0].getAccessor().invoke(type).toString();
-      } catch (ReflectiveOperationException ignored) {
-        // Unknown third-party payload shape.
-      }
-      return null;
-    }
+    return in.potenfyr.authcore.compat.Compat.payloadChannel(packet.payload());
     /*?}*/
   }
 }
