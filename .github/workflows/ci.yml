@@ -1,11 +1,10 @@
 name: CI
 
-# One workflow with separate release and experimental builds:
+# Build, verify and publish all release targets:
 #   guard       - metadata guard: mod.version <-> changelog section <-> runtime constant,
 #                 templated descriptors, and every versions/* node present in the matrix
 #   lint        - actionlint over .github/workflows (catches broken expressions, unknown
 #                 inputs and stale action versions without spending a build leg)
-#   experimental - PR-only builds and login checks of opt-in variants
 #   build       - builds every release variant (Fabric, Forge and NeoForge for each Minecraft range they
 #                 exist on) IN PARALLEL via a matrix (one runner per variant), verifies each
 #                 jar's role/descriptors and
@@ -62,7 +61,7 @@ env:
   # Number of released jars = number of legs in the build matrix. This is the ONLY place the
   # count lives: the merge gate and both release checks read it, and the guard job fails when
   # it disagrees with the default variants declared in settings.gradle.kts.
-  EXPECTED_JARS: 11
+  EXPECTED_JARS: 14
 
 defaults:
   run:
@@ -152,39 +151,6 @@ jobs:
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -shellcheck=
 
-  # No uploads or dependencies from merge, host-tests or release.
-  experimental:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: 26.4.1-fabric
-          - variant: 26.4.1-forge
-          - variant: 26.4.1-neoforge
-    steps:
-      - uses: actions/checkout@v7
-      - uses: gradle/actions/wrapper-validation@v6
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: gradle
-      - name: Build experimental variant
-        run: ./gradlew -Pinclude2641 --configure-on-demand :${{ matrix.variant }}:collectJar --no-daemon --stacktrace
-      - name: Check native command permissions and migrations
-        run: bash test/run-security-tests.sh ${{ matrix.variant }} --migration
-      - name: Verify 26.4.1 login routing
-        env:
-          VARIANT: ${{ matrix.variant }}
-        run: |
-          for mode in false true; do
-            AUTHCORE_ONLINE_MODE=$mode bash test/docker/run-tests.sh --groups 26.4.1 --loaders "${VARIANT#*-}"
-          done
-          AUTHCORE_ONLINE_MODE=true AUTHCORE_HYBRID=true bash test/docker/run-tests.sh --groups 26.4.1 --loaders "${VARIANT#*-}"
-
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -242,6 +208,19 @@ jobs:
             classfile: 69
           - variant: 26.3-neoforge
             group: 26.1-26.3
+            java: 25
+            classfile: 69
+          # Dedicated 26.4.1 jars use the new login protocol.
+          - variant: 26.4.1-fabric
+            group: 26.4.1
+            java: 25
+            classfile: 69
+          - variant: 26.4.1-forge
+            group: 26.4.1
+            java: 25
+            classfile: 69
+          - variant: 26.4.1-neoforge
+            group: 26.4.1
             java: 25
             classfile: 69
     steps:
@@ -396,6 +375,10 @@ jobs:
         if: matrix.variant == '1.21.11-fabric'
         run: JAVA_HOME="$JAVA_HOME_25_X64" bash test/run-security-tests.sh 1.21.11-fabric
 
+      - name: Check 26.4.1 native command permissions and migrations
+        if: matrix.group == '26.4.1'
+        run: JAVA_HOME="$JAVA_HOME_25_X64" bash test/run-security-tests.sh ${{ matrix.variant }} --migration
+
       - name: Upload variant jars
         uses: actions/upload-artifact@v7
         with:
@@ -478,6 +461,8 @@ jobs:
             java: 21
           - group: 26.1-26.3
             java: 25
+          - group: 26.4.1
+            java: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -514,6 +499,15 @@ jobs:
           AUTHCORE_TEST_CACHE_DIR: ${{ github.workspace }}/test/docker/.cache
         run: |
           bash test/docker/run-tests.sh --groups ${{ matrix.group }} --java ${{ matrix.java }} --all
+
+      - name: Verify 26.4.1 strict online and hybrid login routing
+        if: matrix.group == '26.4.1'
+        env:
+          AUTHCORE_TEST_CACHE_DIR: ${{ github.workspace }}/test/docker/.cache
+          AUTHCORE_ONLINE_MODE: 'true'
+        run: |
+          bash test/docker/run-tests.sh --groups 26.4.1
+          AUTHCORE_HYBRID=true bash test/docker/run-tests.sh --groups 26.4.1
 
       # Make a red host-test diagnosable from the run page alone: the per-version result table
       # plus every failing in-server self-test line ("[FAIL] <check>: <detail>") go to the job

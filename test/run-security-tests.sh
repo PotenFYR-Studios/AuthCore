@@ -43,9 +43,7 @@ OUT="$SCRIPT_DIR/security-out/$VARIANT"
 LIBS="$SCRIPT_DIR/security-libs/$VARIANT"
 mkdir -p "$OUT"
 if [ "${AUTHCORE_CLASSES_READY:-}" != 1 ]; then
-  flags=(--configure-on-demand)
-  case "$VARIANT" in 26.4.1-*) flags+=(-Pinclude2641);; esac
-  (cd "$REPO" && bash gradlew "${flags[@]}" ":$VARIANT:exportSecurityTestLibs")
+  (cd "$REPO" && bash gradlew --configure-on-demand ":$VARIANT:exportSecurityTestLibs")
 fi
 echo "== testing against: $MAIN_CLASSES =="
 [ -d "$LIBS" ] && [ -n "$(ls "$LIBS"/*.jar 2>/dev/null)" ] \

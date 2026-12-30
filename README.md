@@ -136,7 +136,7 @@ Keep proxy support disabled for direct connections. Run `/authcore validate` to 
 | **Stricter proxy sessions** | Malformed login messages and Redis session records never count as a login |
 | **Private logs** | Email addresses are kept out of the security log and mail failure messages |
 | **Safer lobby exit** | Players return to their exact saved position, and leaving the lobby no longer kills them |
-| **Minecraft 26.4.1** | Separate [Fabric beta](https://modrinth.com/mod/authcore/version/DM4zA2nt) on Modrinth. The 26.1 – 26.3 jars do not load on 26.4 or later |
+| **Minecraft 26.4.1** | [GitHub Releases](https://github.com/PotenFYR-Studios/AuthCore/releases/tag/v1.0.3) includes dedicated experimental Fabric, Forge and NeoForge jars. All three require Java 25. |
 
 > [!IMPORTANT]
 > 1.0.3 is updated in place, so an older 1.0.3 jar may be missing some of these changes. Download it again and compare it with `SHA256SUMS` on the [release page](https://github.com/PotenFYR-Studios/AuthCore/releases/latest). Upgrade steps and the full list are in the [changelog](changelogs/changelog.md).
@@ -191,7 +191,7 @@ Each compiled jar performs **both roles**: a native server mod (Fabric, Forge, o
 > Use Fabric on Minecraft 1.16 and 1.17. The first Forge target is 1.18.2. See the [loader matrix](test/README.md#matrix) for the versions covered by the test harness.
 
 > [!WARNING]
-> **Minecraft 26.4.1** requires a dedicated jar. Build the [experimental targets](#experimental-minecraft-2641) locally or check [Modrinth](https://modrinth.com/mod/authcore/versions) for published builds.
+> **Minecraft 26.4.1** requires a dedicated jar. Download the experimental jar for your loader from [GitHub Releases](https://github.com/PotenFYR-Studios/AuthCore/releases/tag/v1.0.3). The 26.1 through 26.3 jars are incompatible with 26.4.1.
 
 > [!TIP]
 > **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). The Docker harness lists target endpoints. Loader availability alone does not verify AuthCore runtime compatibility.
@@ -513,7 +513,7 @@ src/
 ```
 
 - **Loader Independence**: Thin entrypoints (`FabricEntry`, `ForgeEntry`, `NeoForgeEntry`) bridge native loader hooks into AuthCore's universal engine.
-- **Unobfuscated 26.x Compatibility**: The 26.x jars use official Mojang names and need no remapping. They stop before 26.4, which replaced the login protocol; 26.4.1 has its own experimental build target.
+- **Unobfuscated 26.x Compatibility**: The 26.x jars use official Mojang names and need no remapping. The login protocol changed in 26.4. Use the dedicated experimental jars for 26.4.1.
 - **Compatibility checks** cover login, commands, lobby movement, inventories and portal travel. Test your combination of mods and server settings before rollout.
 
 ---
@@ -523,7 +523,7 @@ src/
 Gradle toolchains auto-provision **JDK 17, 21, and 25** (one per version group), so any installed JDK 17+ can launch the build. If portable JDKs are preferred, run `test/install-java-and-provided-jars.sh` to install Adoptium JDKs and the vendored proxy/API jars automatically. See [CONTRIBUTING.md](CONTRIBUTING.md) for the full developer guide.
 
 ```bash
-# Build ALL 11 release variants (jars staged automatically into dist/)
+# Build all 14 release variants (jars staged automatically into dist/)
 ./gradlew buildAll
 
 # Build the currently active variant (1.21.11-fabric)
@@ -545,10 +545,10 @@ Gradle toolchains auto-provision **JDK 17, 21, and 25** (one per version group),
 
 ### Experimental: Minecraft 26.4.1
 
-These targets are opt-in and not part of the release. The dedicated Fabric, Forge and NeoForge jars require Java 25.
+The release includes all three Java 25 jars. CI starts each one in offline, strict online and online hybrid modes before publication. Test your modpack on a disposable server before upgrading.
 
 ```bash
-./gradlew -Pinclude2641 --configure-on-demand :26.4.1-fabric:collectJar :26.4.1-forge:collectJar :26.4.1-neoforge:collectJar
+./gradlew --configure-on-demand :26.4.1-fabric:collectJar :26.4.1-forge:collectJar :26.4.1-neoforge:collectJar
 
 # After building all three loaders (requires Docker)
 test/docker/run-tests.sh --groups 26.4.1
@@ -571,7 +571,7 @@ bash test/run-security-tests.sh 26.4.1-forge --migration
 bash test/run-security-tests.sh 26.4.1-neoforge --migration
 
 # Build the 11 range jars and three dedicated 26.4.1 jars.
-./gradlew -Pinclude2641 collectJars
+./gradlew collectJars
 ```
 
 Audited components include:
@@ -610,7 +610,7 @@ Each automated test validates:
 4. Configuration generation, SQLite database initialization, and network port binding.
 5. The in-mod simulation suite (**21/21 checks**): hashing, live database, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, the map give/take lifecycle, map content/QR/captcha and crash-snapshot serialization.
 
-The range matrix covers 31 combinations. Running `--groups 26.4.1` separately adds three experimental combinations. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
+The full matrix covers 34 combinations, including all three 26.4.1 loaders. Use `--groups 26.4.1` to run only those three. Repeat with `AUTHCORE_ONLINE_MODE=true` to check strict online startup. These tests do not establish ownership of a paid account or verify a live Bedrock connection.
 
 ---
 

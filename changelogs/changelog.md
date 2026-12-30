@@ -19,7 +19,7 @@ All notable changes to AuthCore, from the first alpha to the current release.
 - Added registration invitations, account import tools and permission previews.
 - Fixed credential rollback, stale login results, session revocation and SQLite backup consistency.
 - Updated pre-login command checks, Floodgate support, Vanish and Carpet integration.
-- The 11 release jars cover the supported ranges through 26.3. Minecraft 26.4.1 still requires a separate experimental build.
+- This release contains 14 jars. For **Minecraft 26.4.1**, choose the dedicated experimental Fabric, Forge or NeoForge jar and use Java 25. The 26.1 through 26.3 jars use an older login protocol.
 
 > Follow-up to the issue #11 reopen ("I used the new version and it happened again - there
 > wasn't any death message"). Root-cause analysis of what the 1.0.2 safe-landing fix still
@@ -42,8 +42,7 @@ Added:
   New players can read the server's current
   password rules, and everyone can read privacy tips and the login time limit. The dialog collects
   no input, runs no command and does not pause the timer. The chat prompts are unchanged.
-- **Experimental 26.4.1 build targets** for Fabric, Forge and NeoForge (`-Pinclude2641`). They are
-  not part of the release, have not been booted on a server, and have no offline premium auto-login.
+- CI checks all three 26.4.1 loaders in offline, strict online and online hybrid modes before publication.
 
 Security:
 

@@ -240,9 +240,6 @@ for ((gi=0; gi<NGROUPS; gi++)); do
   BUILD=$(jqw -r '.build' <<<"$GROUP")
   JMAJOR=$(jqw -r '.javaMajor' <<<"$GROUP")
   GROUP_FILTER_OK "$RANGE" || continue
-  if [ -z "$REQ_GROUPS" ] && [ "$(jqw -r '.experimental // false' <<<"$GROUP")" = true ]; then
-    continue
-  fi
   JAVA_FILTER_OK "$JMAJOR" || continue
 
   NLOADERS=$(jqw '.loaders | length' <<<"$GROUP")

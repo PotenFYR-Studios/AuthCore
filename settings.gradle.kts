@@ -62,9 +62,7 @@ stonecutter {
         // G2b: authcore-1.20.2-1.21-{fabric,neoforge} + authcore-1.20.6-1.21-forge
         mc("1.21.11", "fabric", "forge", "neoforge")
         mc("26.3", "fabric", "forge", "neoforge") // G3: authcore-26.1-26.3-{fabric,forge,neoforge}
-        if (providers.gradleProperty("include2641").isPresent) {
-            mc("26.4.1", "fabric", "forge", "neoforge")
-        }
+        mc("26.4.1", "fabric", "forge", "neoforge")
 
         // The default version used by IDEs and bare `gradlew` invocations.
         vcsVersion = "1.21.11-fabric"

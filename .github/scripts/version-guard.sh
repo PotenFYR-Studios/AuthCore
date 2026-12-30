@@ -52,15 +52,12 @@ for FILE in src/main/resources/bungee.yml src/main/resources/velocity-plugin.jso
   fi
 done
 
-# Keep the job name in each row so an opt-in build cannot count as a release jar.
 # Read the project's one-line mc(...) declarations, ignoring comments and the helper definition.
 DECLARED=$(awk -F '"' '
-  /^[[:space:]]*if \(providers.gradleProperty\("include2641"\).isPresent\) \{/ { opt = 1; next }
-  /^[[:space:]]*}/ { opt = 0 }
   /^[[:space:]]*mc\("/ {
     sub(/\/\/.*/, "")
     for (i = 4; i < NF; i += 2)
-      print (opt ? "experimental" : "build"), $2 "-" $i
+      print $2 "-" $i
   }
 ' settings.gradle.kts | sort)
 
@@ -69,32 +66,32 @@ MATRIX=$(awk '
   /^  [a-zA-Z0-9_-]+:/ { job = $1; sub(/:$/, "", job); matrix = 0 }
   /^      matrix:/ { matrix = 1 }
   /^    steps:/ { matrix = 0 }
-  matrix && $1 == "-" && $2 == "variant:" { print job, $3 }
+  job == "build" && matrix && $1 == "-" && $2 == "variant:" { print $3 }
 ' "$WORKFLOW" | sort)
 
-EXPERIMENTAL=$(awk '/^  [a-zA-Z0-9_-]+:/ { active = ($1 == "experimental:") } active' "$WORKFLOW")
-if ! grep -Fqx "    if: github.event_name == 'pull_request'" <<< "$EXPERIMENTAL" ||
-   ! grep -Fq -- '-Pinclude2641' <<< "$EXPERIMENTAL" ||
-   grep -Fq 'upload-artifact' <<< "$EXPERIMENTAL"; then
-  fail "Experimental builds must be PR-only, opt in and never upload artifacts"
+# Compare the full lists, including duplicates, and require a host test for each range.
+HOST_GROUPS=$(awk '
+  /^  [a-zA-Z0-9_-]+:/ { host = ($1 == "host-tests:") }
+  host && $1 == "-" && $2 == "group:" { print $3 }
+' "$WORKFLOW" | sort)
+RANGES=$(jq -r '.groups[].range' test/docker/versions.json | tr -d '\r' | sort)
+if ! diff -u <(echo "$RANGES") <(echo "$HOST_GROUPS"); then
+  fail "Docker ranges and CI host tests disagree"
 fi
-
-# The Docker harness also distinguishes opt-in groups. Compare full lists, including duplicates.
-TARGETS=$(jq -r '.groups[] | (if .experimental then "experimental" else "build" end)
-  + " " + .build + "-" + .loaders[]' test/docker/versions.json | tr -d '\r' | sort)
+TARGETS=$(jq -r '.groups[] | .build + "-" + .loaders[]' test/docker/versions.json | tr -d '\r' | sort)
 if ! diff -u <(echo "$DECLARED") <(echo "$MATRIX"); then
   fail "Gradle variants and CI build jobs disagree"
 fi
 if ! diff -u <(echo "$DECLARED") <(echo "$TARGETS"); then
   fail "Gradle variants and Docker target groups disagree"
 fi
-if [ -z "$DECLARED" ] || [ -n "$(echo "$DECLARED" | cut -d' ' -f2 | sort | uniq -d)" ]; then
+if [ -z "$DECLARED" ] || [ -n "$(echo "$DECLARED" | uniq -d)" ]; then
   fail "Missing or duplicate Gradle variants"
 fi
 
 # Only the default build job supplies jars to merge and release.
 EXPECTED=$(sed -n 's/^ *EXPECTED_JARS: *\([0-9][0-9]*\) *$/\1/p' "$WORKFLOW")
-ACTUAL=$(echo "$DECLARED" | awk '$1 == "build" { n++ } END { print n+0 }')
+ACTUAL=$(echo "$DECLARED" | awk 'NF { n++ } END { print n+0 }')
 echo "EXPECTED_JARS         = $EXPECTED (release variants: $ACTUAL)"
 if [ "$ACTUAL" -eq 0 ] || [ "$EXPECTED" != "$ACTUAL" ]; then
   fail "ci.yml EXPECTED_JARS does not match the $ACTUAL release variants"

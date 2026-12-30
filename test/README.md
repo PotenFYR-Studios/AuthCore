@@ -16,7 +16,7 @@ bash test/run-security-tests.sh 26.3-fabric --migration # JDK 25, Git Bash on Wi
 
 The runner defaults to 1.21.11-fabric. It runs Gradle compileJava and exports the selected variant dependencies into its own directory before compiling tests. Set JAVA_HOME to the matching JDK. No manual provided-JAR bootstrap is needed.
 
-To test the packaged jar, set `AUTHCORE_TEST_JAR=dist/authcore-26.1-26.3-fabric-1.0.3.jar` before the Git Bash command. To exercise vanilla online startup, run `AUTHCORE_ONLINE_MODE=true bash test/docker/run-tests.sh --groups 26.1-26.3`. The default is offline. Add `--all` to cover every verification version in that group. Select `--groups 26.4.1` separately for experimental builds.
+To test the packaged jar, set `AUTHCORE_TEST_JAR=dist/authcore-26.1-26.3-fabric-1.0.3.jar` before the Git Bash command. To exercise vanilla online startup, run `AUTHCORE_ONLINE_MODE=true bash test/docker/run-tests.sh --groups 26.1-26.3`. The default is offline. Add `--all` to cover every verification version in that group. Use `--groups 26.4.1` to isolate the three experimental jars.
 
 For 26.4.1, build the three dedicated jars with the command in [the README](../README.md#experimental-minecraft-2641). Run these three cases in an isolated Docker environment.
 
@@ -130,12 +130,13 @@ group, verified on every endpoint of its range:
 | 1.20.2-1.21   | 1.21.11      | Fabric, NeoForge        | 1.20.6, 1.21.1, 1.21.11         | 21   |
 | 1.20.6-1.21   | 1.21.11      | Forge                   | 1.20.6, 1.21.1, 1.21.5, 1.21.11 | 21   |
 | 26.1-26.3     | 26.3         | Fabric, Forge, NeoForge | 26.1.2, 26.2, 26.3              | 25   |
+| 26.4.1        | 26.4.1       | Fabric, Forge, NeoForge | 26.4.1                          | 25   |
 
 Forge has three ranges between 1.19 and 1.21 because its runtime names changed twice: SRG
 names with the pre-1.20.2 login flow (1.19-1.20.1), SRG names with the reworked login flow
 (1.20.2-1.20.4), and Mojang names from 1.20.6 on. The 1.20.6-1.21 jar is additionally verified
 on 1.21.5 and 1.21.11 because Forge replaced its event bus in between (1.21.6).
 
-The range matrix runs **31 version and loader combinations**. The three dedicated 26.4.1 targets bring the total to 34. Two legacy combinations are excluded. Forge 1.16.5 cannot start on Java 17 at all
+The full matrix runs **34 version and loader combinations** including the three dedicated 26.4.1 targets. Two legacy combinations are excluded. Forge 1.16.5 cannot start on Java 17 at all
 (a pristine server without any mod dies in ModLauncher), and Forge 1.17.1 has no jar-in-jar
 support, so the bundled libraries cannot load - use the Fabric jar on 1.16 / 1.17.

@@ -141,7 +141,7 @@
         "26.2",
         "26.3"
       ],
-      "scanPattern": "^26(\\.[0-9]+.*|w[0-9]+[a-z])$",
+      "scanPattern": "^26\\.[123](\\..*)?$",
       "javaMajor": 25,
       "loaderPins": {
         "26.1.2": {
@@ -161,7 +161,6 @@
     {
       "range": "26.4.1",
       "build": "26.4.1",
-      "experimental": true,
       "loaders": ["fabric", "forge", "neoforge"],
       "verify": ["26.4.1"],
       "javaMajor": 25,
