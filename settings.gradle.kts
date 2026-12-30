@@ -28,12 +28,17 @@ pluginManagement {
         mavenLocal()
         mavenCentral()
         gradlePluginPortal()
-        maven("https://maven.kikugie.dev/releases")
-        maven("https://maven.kikugie.dev/snapshots")
         maven("https://maven.fabricmc.net/")
         maven("https://maven.architectury.dev")
         maven("https://maven.minecraftforge.net")
         maven("https://maven.neoforged.net/releases/")
+    }
+}
+
+buildscript {
+    // Stonecraft requests the marker as 0.9+ even with the explicit plugin version below.
+    configurations.all {
+        resolutionStrategy.force("dev.kikugie.stonecutter:dev.kikugie.stonecutter.gradle.plugin:0.9.8")
     }
 }
 
