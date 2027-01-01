@@ -207,12 +207,6 @@ public class ServerEvents {
     // disconnect (their ids are persisted to config/authcore/map-images.txt).
     in.potenfyr.authcore.util.MapImageService.onPlayerJoin(player);
 
-    AuthCoreServer.LOGGER.debug(
-        false,
-        "{} | join started (online-mode server: {})",
-        player.getName().getString(),
-        AuthCoreServer.isServerOnline());
-
     // Detect the real server.properties online-mode once (it is ALWAYS taken from the
     // Minecraft server - there is no config override, so offline servers are handled
     // correctly without any setup).
@@ -221,6 +215,8 @@ public class ServerEvents {
       AuthCoreServer.detectServerOnlineMode(
           in.potenfyr.authcore.compat.Compat.serverUsesAuthentication(joinServer));
     boolean onlineServer = AuthCoreServer.isServerOnline();
+    AuthCoreServer.LOGGER.login("{} | entered play | online-mode={}, checking client and maintenance policy",
+        joinName, onlineServer);
 
     // ClientGuard: per-player profile + confusable-name impersonation scan.
     in.potenfyr.authcore.security.ClientGuard.onJoin(player);
@@ -238,6 +234,7 @@ public class ServerEvents {
     // Maintenance mode: block all joins except operators / the bypass permission (the admins
     // who turned it on must still be able to get in - the old check locked them out too).
     if (AuthCoreServer.config.session.maintenance.enabled && !bypassesMaintenance(joinServer, player)) {
+      AuthCoreServer.LOGGER.login("{} | denied by maintenance mode", joinName);
       connection.disconnect(
           in.potenfyr.authcore.compat.Compat.text(AuthCoreServer.config.session.maintenance.kickMessage));
       return;
@@ -246,9 +243,14 @@ public class ServerEvents {
     UUID uuid = player.getUUID();
     String username = player.getName().getString();
     User user;
+    long lookupStarted = System.nanoTime();
     try {
       user = User.forJoin(username, uuid);
+      AuthCoreServer.LOGGER.login("{} | account lookup in {} ms | {}", username,
+          (System.nanoTime() - lookupStarted) / 1_000_000, user == null ? "new player" : "existing account");
     } catch (java.sql.SQLException | RuntimeException problem) {
+      AuthCoreServer.LOGGER.login("{} | account lookup failed ({}) | check database availability and conflicting identities",
+          username, problem.getClass().getSimpleName());
       SecurityLog.log("IDENTITY_LOOKUP_FAILED", "Storage unavailable or conflicting identity");
       connection.disconnect(in.potenfyr.authcore.compat.Compat.text("Account lookup failed. Contact the server operator."));
       return;
@@ -269,9 +271,12 @@ public class ServerEvents {
         && AuthCoreServer.isServerDetected()
         && (onlineServer ? !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid)
                          : premiumVerifiedThisJoin);
+    AuthCoreServer.LOGGER.login("{} | identity | verified Java session={}, Bedrock={}, proxy support={}",
+        username, verifiedPremium, bedrock, AuthCoreServer.config.session.proxySupport.enabled);
     if ((bedrock && !auth.allowBedrockPlayers)
         || (!bedrock && auth.floodgateAutoLogin && username.startsWith("."))
         || (user != null && !uuid.equals(user.uuid) && (bedrock || user.uuid.getMostSignificantBits() == 0))) {
+      AuthCoreServer.LOGGER.login("{} | denied by Bedrock identity policy | check Floodgate and name prefix", username);
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserBedrockPlayersNotAllowed);
       return;
     }
@@ -286,6 +291,7 @@ public class ServerEvents {
 
     // Check identity before duplicate eviction, session resume or any mutation of the account.
     if (user != null && !username.equals(user.username) && !uuid.equals(user.uuid)) {
+      AuthCoreServer.LOGGER.login("{} | stored name and UUID both differ from the joining profile", username);
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserPremiumDifferentUUID);
       return;
     }
@@ -314,6 +320,7 @@ public class ServerEvents {
       }
       if (count >= farm.maxConcurrentSessionsPerIp
           && in.potenfyr.authcore.security.AuthIntelligence.blockExcess("SESSION_LIMIT")) {
+        AuthCoreServer.LOGGER.login("{} | denied by concurrent session limit for this address", username);
         connection.disconnect(in.potenfyr.authcore.compat.Compat.text("Too many connections from this address."));
         return;
       }
@@ -324,6 +331,7 @@ public class ServerEvents {
 
       if (user.isInLobby.get()
           && AuthCoreServer.config.session.authentication.blockDuplicateRegister) {
+        AuthCoreServer.LOGGER.login("{} | another connection is waiting in the lobby", username);
         AuthCoreServer.LOGGER.toKick(
             false, connection, AuthCoreServer.messages.promptUserAnotherAccountIsRegistering);
         return;
@@ -331,6 +339,7 @@ public class ServerEvents {
 
       if (user.isAuthenticated.get()
           && AuthCoreServer.config.session.authentication.blockDuplicateSession) {
+        AuthCoreServer.LOGGER.login("{} | duplicate login blocked by an authenticated session", username);
         AuthCoreServer.LOGGER.toKick(
             false, connection, AuthCoreServer.messages.promptUserAnotherAccountSession);
         return;
@@ -388,6 +397,7 @@ public class ServerEvents {
             AuthCoreServer.config.session.rateLimit.windowMs)) {
 
       String reason = AuthCoreServer.config.session.rateLimit.overLimitMessage;
+      AuthCoreServer.LOGGER.login("{} | join rate limit reached | retry after the configured window", username);
       in.potenfyr.authcore.security.SecurityLog.log("JOIN_RATE_LIMITED", player.getIpAddress() + " | " + username);
       AuthCoreServer.LOGGER.toKick(
           false,
@@ -406,6 +416,7 @@ public class ServerEvents {
     if (user.isRegistered.get()
         && !AuthCoreServer.config.session.sso.enabled
         && in.potenfyr.authcore.network.RedisManager.hasRemoteSession(uuid)) {
+      AuthCoreServer.LOGGER.login("{} | Redis reports an active remote session and SSO is disabled", username);
       AuthCoreServer.LOGGER.toKick(
           false, connection, AuthCoreServer.messages.promptUserAnotherAccountSession);
       return;
@@ -414,6 +425,7 @@ public class ServerEvents {
     // Network-wide ban (/authcore network-ban, shared through Redis).
     if (AuthCoreServer.config.database.redis.enabled
         && in.potenfyr.authcore.network.RedisManager.isBannedRemotely(username)) {
+      AuthCoreServer.LOGGER.login("{} | access denied by network ban", username);
       SecurityLog.log("NETWORK_BAN_BLOCKED", username + " | " + player.getIpAddress());
       if (AuthCoreServer.config.session.shadowBan.enabled) {
         connection.disconnect(
@@ -428,6 +440,7 @@ public class ServerEvents {
     // Persistent account lock check
     if (AuthCoreServer.config.session.accountLock.enabled && user.isLocked()) {
       long remainingMs = user.lockUntilMs - System.currentTimeMillis();
+      AuthCoreServer.LOGGER.login("{} | account locked | {} ms remaining", username, remainingMs);
       AuthCoreServer.LOGGER.toUser(
           false,
           connection,
@@ -457,6 +470,7 @@ public class ServerEvents {
 
     // Per-IP allow/deny rules (ip-rules.conf)
     if (in.potenfyr.authcore.security.IpRules.isDenied(player.getIpAddress())) {
+      AuthCoreServer.LOGGER.login("{} | address denied by ip-rules.conf", username);
       SecurityLog.log("IP_DENIED", player.getIpAddress() + " | " + username + " blocked by ip-rules.conf");
       if (AuthCoreServer.config.session.shadowBan.enabled) {
         connection.disconnect(
@@ -536,6 +550,7 @@ public class ServerEvents {
         && !user.isPremium && !user.premiumDowngradePending
         && (user.authSecret == null || user.authSecret.isBlank())
         && in.potenfyr.authcore.network.McApiManager.trustedFloodgate(uuid, username)) {
+      AuthCoreServer.LOGGER.login("{} | trusted Floodgate session, signing in", username);
       user.login(player);
       return;
     }
@@ -549,29 +564,14 @@ public class ServerEvents {
             || (org.apache.commons.lang3.StringUtils.isNotBlank(user.ipAddress)
                 && user.ipAddress.equals(player.getIpAddress()));
 
-    // A mismatching IP no longer kicks; it only denies the silent resume. Log it so admins
-    // can tell why a returning player was asked to authenticate again.
-    if (!sameIpOk && user.uuid.equals(uuid) && user.isActiveSession.get()) {
-      AuthCoreServer.LOGGER.debug(
-          false,
-          "{} | join - active session not resumed: join IP {} differs from session IP {} "
-              + "(re-authentication required)",
-          username,
-          player.getIpAddress(),
-          user.ipAddress);
-    }
+    AuthCoreServer.LOGGER.login("{} | session resume checks | active={}, UUID matches={}, address policy={}, registered={}",
+        username, user.isActiveSession.get(), user.uuid.equals(uuid),
+        !user.isActiveSession.get() ? "not applicable" : sameIpOk ? "passed" : "failed", user.isRegistered.get());
 
     if ((verifiedPremium || (user.isRegistered.get() && !user.isPremium && !user.premiumDowngradePending))
         && user.uuid.equals(uuid) && sameIpOk && user.isActiveSession.get()) {
 
-      AuthCoreServer.LOGGER.debug(
-          false,
-          "{} | join - active session resumed (same-IP {}), skipping auth",
-          username,
-          sameIpOk);
-
-      AuthCoreServer.LOGGER.debug(
-          true, "{} skipped authentication and resumed session!", user.username);
+      AuthCoreServer.LOGGER.login("{} | resuming an active session", username);
 
       AuthCoreServer.LOGGER.toUser(
           true, connection, AuthCoreServer.messages.promptUserSessionResumed);
@@ -599,10 +599,7 @@ public class ServerEvents {
         user.update("Online-mode verified via server authentication");
       }
 
-      AuthCoreServer.LOGGER.debug(
-          false, "{} | join - online-mode verified, auto-login path", username);
-      AuthCoreServer.LOGGER.debug(
-          true, "{} is an online-mode player and skipped authentication!", user.username);
+      AuthCoreServer.LOGGER.login("{} | verified Java session, premium auto-login selected", username);
 
       // Premium auto-login players are NEVER given an auto-generated password - their stored
       // password stays null (they are not password-"registered"). They are logged in directly;
@@ -743,6 +740,7 @@ public class ServerEvents {
                 ? user.lastKickedMs + AuthCoreServer.config.session.cooldownAfterKickMs
                 : 0L);
     if (cooldownUntil > nowMs) {
+      AuthCoreServer.LOGGER.login("{} | rejoin cooldown | {} ms remaining", username, cooldownUntil - nowMs);
       AuthCoreServer.LOGGER.toKick(
           false,
           connection,
@@ -755,11 +753,14 @@ public class ServerEvents {
     if (AuthCoreServer.config.lobby.maxLobbyUsers > 0
         && AuthCoreServer.config.lobby.maxLobbyUsers <= Lobby.users.size()) {
 
+      AuthCoreServer.LOGGER.login("{} | lobby full | check max-lobby-users", username);
       user.kick(AuthCoreServer.messages.promptUserMaxLobbyUsersReached);
       return;
     }
 
     // Default: lock user in lobby (the crash recovery already ran right after User.connect)
+    AuthCoreServer.LOGGER.login("{} | entering restricted lobby | {} required", username,
+        user.isRegistered.get() ? "password login" : "registration");
     user.lobby.lock();
   }
 

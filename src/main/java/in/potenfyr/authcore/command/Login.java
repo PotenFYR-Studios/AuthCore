@@ -76,8 +76,7 @@ public class Login {
             1, player.connection, AuthCoreServer.messages.promptUserCommandCooldown, "a moment");
 
       // Log the usage of the `/login` command.
-      AuthCoreServer.LOGGER.debug(
-          0, "{} used '/login' command in the Server!", player.getName().getString());
+      AuthCoreServer.LOGGER.login("{} | /login received", player.getName().getString());
 
       // Retrieve the user data associated with the player.
       UUID uuid = player.getUUID();
@@ -96,12 +95,7 @@ public class Login {
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserAlreadyRegistered);
 
-      AuthCoreServer.LOGGER.debug(
-          false,
-          "{} | /login attempt (failures so far: {}) from {}",
-          username,
-          user.loginAttempts,
-          player.getIpAddress());
+      AuthCoreServer.LOGGER.login("{} | checking login eligibility | previous failures={}", username, user.loginAttempts);
 
       // Account lock check (persistent auto-lock after repeated failures)
       if (AuthCoreServer.config.session.accountLock.enabled && user.isLocked()) {
@@ -228,8 +222,7 @@ public class Login {
       return 0;
 
     if (passwordOk) {
-      AuthCoreServer.LOGGER.debug(
-          false, "{} | /login password verified - authenticating", username);
+      AuthCoreServer.LOGGER.login("{} | password verified, checking second factor requirements", username);
       // Authenticate the user if the password matches.
 
       // Transparent password-hash upgrade: weak (md5 / sha-256 / sha-512) or outdated
@@ -248,6 +241,7 @@ public class Login {
 
       if (mfaConfigured || emailMfa) {
         if (authCode == null || authCode.isBlank()) {
+          AuthCoreServer.LOGGER.login("{} | waiting for second factor", username);
           // Missing the second factor: for email OTP, issue + send the code on this attempt.
           if (emailMfa && !mfaConfigured && !Security.EmailOtp.isPending(uuid)) {
             String code = Security.EmailOtp.issue(uuid);
@@ -271,6 +265,7 @@ public class Login {
                 || (mfaConfigured && Security.RecoveryCodes.verifyAndConsume(user, authCode))
                 || (emailMfa && Security.EmailOtp.verify(uuid, authCode));
         if (!mfaOk) {
+          AuthCoreServer.LOGGER.login("{} | second factor rejected", username);
           // 2FA brute force: the password was correct, the code was not - the account is
           // likely compromised and the attacker is guessing the second factor.
           in.potenfyr.authcore.security.AuthIntelligence.recordFailed2fa(
@@ -305,8 +300,7 @@ public class Login {
         }
       }
 
-      AuthCoreServer.LOGGER.debug(
-          1, "{} have authenticated in the Server!", player.getName().getString());
+      AuthCoreServer.LOGGER.login("{} | credential checks passed", username);
       upgradeHashIfNeeded(user, password);
 
       // The password just proved ownership: this account uses offline-mode auth, so the
@@ -351,6 +345,7 @@ public class Login {
       // Count the failure only now that a password check really failed.
       user.loginAttempts++;
       user.failedLoginStreak++;
+      AuthCoreServer.LOGGER.login("{} | password check failed | attempts={}", username, user.loginAttempts);
 
       // Notify the user of an incorrect password.
       SecurityLog.log(

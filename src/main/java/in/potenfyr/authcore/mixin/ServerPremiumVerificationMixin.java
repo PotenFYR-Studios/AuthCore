@@ -55,6 +55,15 @@ abstract class ServerPremiumVerificationMixin {
   @org.spongepowered.asm.mixin.Unique private ServerboundHelloPacket authCore$challenge;
   @org.spongepowered.asm.mixin.Shadow private String requestedUsername;
   @org.spongepowered.asm.mixin.Unique private volatile String authCore$loginStage;
+  @org.spongepowered.asm.mixin.Unique private long authCore$helloNanos;
+
+  @org.spongepowered.asm.mixin.Unique
+  private void authCore$traceStage(String stage) {
+    if (authCore$loginStage == null) return;
+    authCore$loginStage = stage;
+    AuthCoreServer.LOGGER.login("{} | +{} ms | {}", requestedUsername,
+        (System.nanoTime() - authCore$helloNanos) / 1_000_000, stage);
+  }
   @org.spongepowered.asm.mixin.Unique private in.potenfyr.authcore.security.PremiumIdentity.Plan authCore$plan;
 
   // Use the complete vanilla exchange, including its session check and failure handling.
@@ -64,6 +73,8 @@ abstract class ServerPremiumVerificationMixin {
   private boolean authCore$selectVerification(
       net.minecraft.server.MinecraftServer host, ServerboundHelloPacket hello) {
     boolean online = host.usesAuthentication();
+    // NeoForge can accept the first hello before the first server tick records the mode.
+    AuthCoreServer.detectServerOnlineMode(online);
     var config = AuthCoreServer.config;
     boolean verify;
     if (online) {
@@ -78,6 +89,7 @@ abstract class ServerPremiumVerificationMixin {
     }
     if (config != null && config.debugMode) {
       var auth = config.session.authentication;
+      authCore$helloNanos = System.nanoTime();
       authCore$loginStage = verify ? "waiting for client session response" : "offline profile checks";
       AuthCoreServer.LOGGER.debug(false,
           "[Login] {} | hello | online-mode={}, hybrid={}, premium-auto-login={}, allow-offline-players={}, proxy={}, UUID version={} | {}",
@@ -94,7 +106,7 @@ abstract class ServerPremiumVerificationMixin {
 
   @Inject(method = "handleKey", at = @At("HEAD"), require = 0)
   private void authCore$keyReceived(ServerboundKeyPacket packet, CallbackInfo ci) {
-    if (authCore$loginStage != null) authCore$loginStage = "session verification";
+    authCore$traceStage("client response received, starting session verification");
   }
 
   @Inject(method = "onDisconnect", at = @At("HEAD"), require = 0)
@@ -117,7 +129,8 @@ abstract class ServerPremiumVerificationMixin {
           ? "No session response received. Check the client log for Invalid session or a network error."
           : "Check the adjacent Minecraft disconnect message and client log.";
     };
-    AuthCoreServer.LOGGER.debug(false, "[Login] {} | stopped during {} | {}", requestedUsername, stage, hint);
+    AuthCoreServer.LOGGER.login("{} | +{} ms | disconnected | last stage: {} | {}", requestedUsername,
+        (System.nanoTime() - authCore$helloNanos) / 1_000_000, stage, hint);
   }
 
   // Dedicated servers only reach this callback after the session service succeeds.
@@ -132,10 +145,7 @@ abstract class ServerPremiumVerificationMixin {
       ci.cancel();
       return;
     }
-    if (authCore$loginStage != null) {
-      authCore$loginStage = "server admission after session verification";
-      AuthCoreServer.LOGGER.debug(false, "[Login] {} | session verified | checking server admission", verified.name());
-    }
+    authCore$traceStage("session verified, preparing profile for server admission");
     if (hello == null) return;
     authCore$verified = verified;
     UUID offline = in.potenfyr.authcore.compat.Compat.offlineUuid(hello.name());
@@ -147,14 +157,22 @@ abstract class ServerPremiumVerificationMixin {
       method = "verifyLoginAndFinishConnectionSetup", at = @At("HEAD"), argsOnly = true, require = 1)
   private com.mojang.authlib.GameProfile authCore$chooseProfile(com.mojang.authlib.GameProfile profile) {
     ServerboundHelloPacket hello = authCore$challenge;
+    authCore$traceStage("checking server admission, including bans and whitelist");
     if (hello == null || profile != authCore$verified) return profile;
     authCore$challenge = null;
     resolvedUserProfile = in.potenfyr.authcore.security.PremiumIdentity.verifiedJoinProfile(
         server, hello.name(), authCore$plan);
     AuthCoreServer.markPremiumVerified(resolvedUserProfile.id(), connection);
+    AuthCoreServer.LOGGER.login("{} | verified profile selected | using {} UUID", hello.name(),
+        resolvedUserProfile.id().equals(profile.id()) ? "Mojang" : "offline");
     in.potenfyr.authcore.security.SecurityLog.log("PREMIUM_VERIFIED",
         hello.name() + " verified via server session authentication");
     return resolvedUserProfile;
+  }
+
+  @Inject(method = "handleLoginAcknowledgement", at = @At("HEAD"), require = 0)
+  private void authCore$loginAcknowledged(CallbackInfo ci) {
+    authCore$traceStage("client acknowledged login, entering server configuration");
   }
   *//*?} else {*/
   /** Handlers currently waiting for the client's key packet: handler â†’ original hello. */

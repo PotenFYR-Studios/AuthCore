@@ -227,6 +227,7 @@ public class User {
 
   void transition(SessionState next) {
     if (state == next) return;
+    AuthCoreServer.LOGGER.login("{} | account state | {} -> {}", username, state, next);
     state = next;
     ServerPlayer current = player.get();
     if (current == null) return;
@@ -632,16 +633,6 @@ public class User {
     this.connection = connection;
     this.geoIpData = null;
 
-    AuthCoreServer.LOGGER.debug(
-        true,
-        "username: {} | Type: {} | Mode: {} | IP: {} | UUID: {} | Country: {}",
-        this.username,
-        this.isBedrock.get() ? "Bedrock" : "Java",
-        this.isPremium ? "online-mode" : "offline-mode",
-        connection.player.getIpAddress(),
-        this.uuid,
-        this.country.get());
-
     this.isActive = true;
     McApiManager.PermissionUtil.refreshContexts(connection.player);
 
@@ -785,12 +776,6 @@ public class User {
     if (this.isInLobby.get()) this.lobby.unlock();
     if (this.isInLobby.get() || !isActive || player != this.player.get()) return;
 
-    AuthCoreServer.LOGGER.debug(
-        false,
-        "{} | login() - path: {}",
-        this.username,
-        player.getClass().getSimpleName());
-
     this.loginAttempts = 0;
     this.failedLoginStreak = 0;
     this.failed2faAttempts = 0;
@@ -882,8 +867,6 @@ public class User {
                   },
                   AuthCoreServer.config.session.timeoutMs);
     }
-
-    AuthCoreServer.LOGGER.debug(true, "{} have been logged in successfully!", this.username);
 
     // Tell other mods / the proxy that this player is now authenticated. Centralized here so
     transition(SessionState.AUTHENTICATED);

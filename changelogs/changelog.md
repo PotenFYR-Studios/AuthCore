@@ -12,10 +12,12 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
-### January 1, 2027 · Fabric 26.4 and 26.4.1
+### January 1, 2027 · Minecraft 26.4 and 26.4.1
 
-- Replaced `authcore-26.4.1-fabric-1.0.3.jar`. Offline servers now skip Mojang session verification for nil and custom name-based UUIDs. Launchers that send random version 4 UUIDs still trigger verification when premium auto-login is enabled. For password-only servers, set `premium-auto-login=false` under `session.authentication` in `config/authcore/session.conf` and restart.
-- Enable `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]` to see the effective settings, UUID version, session check and where the connection stopped. The log distinguishes a missing client response, failed verification and a whitelist denial. Removed repeated portal messages while waiting in the lobby.
+- Updated the dedicated Fabric, Forge and NeoForge jars. Offline servers skip Mojang verification for nil and name-based UUIDs. Random version 4 UUIDs still trigger verification with premium auto-login enabled. For password-only servers set `premium-auto-login=false` under `session.authentication` in `config/authcore/session.conf`.
+- Forge and NeoForge detect server mode at the first login packet and trace timings, account lookup, session checks, lobby entry and authentication state.
+- Enable `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]` to see active settings, UUID version and where the connection stopped. Removed repeated portal messages in the lobby.
+- Tested offline joins on Forge 68.0.2 and NeoForge 26.4.1.9-beta. If 26.4.1.7-beta reports a duplicate `neoforge:vanilla_filter`, try 26.4.1.9-beta.
 - Strict online verification is unchanged. Tested offline lobby entry and signed-in auto-login on a dedicated Fabric 26.4 server.
 
 ### December 31 build update

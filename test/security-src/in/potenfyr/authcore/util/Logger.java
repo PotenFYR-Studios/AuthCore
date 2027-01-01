@@ -8,6 +8,8 @@ public class Logger {
 
   public Logger(String modId) {}
 
+  public void login(String message, Object... args) {}
+
   public <T> T debug(T value, String message, Object... args) {
     return value;
   }

@@ -113,8 +113,7 @@ public class Register {
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserCommandCooldown, "a moment");
 
-      AuthCoreServer.LOGGER.debug(
-          0, "{} used '/register' command in the Server!", player.getName().getString());
+      AuthCoreServer.LOGGER.login("{} | /register received", player.getName().getString());
 
       UUID uuid = player.getUUID();
       String username = player.getName().getString();
@@ -305,17 +304,9 @@ public class Register {
     user.registerHashed(player, algorithm, hash);
     if (!user.isRegistered.get()) return;
     user.passwordProvenOn = player.connection;
-    AuthCoreServer.LOGGER.debug(
-        1, "{} has been registered to the Server!", player.getName().getString());
+    AuthCoreServer.LOGGER.login("{} | registration completed", username);
     AuthCoreServer.LOGGER.toUser(
         1, player.connection, AuthCoreServer.messages.promptUserRegisteredSuccessfully);
-
-    AuthCoreServer.LOGGER.debug(
-        false,
-        "{} | /register completed from {} (2FA configured: {})",
-        username,
-        player.getIpAddress(),
-        AuthCoreServer.config.session.authentication.allowTOTPSupport);
 
     // authentication.auto-luck-perms-group: give newly registered accounts their group.
     String autoGroup = AuthCoreServer.config.session.authentication.autoLuckPermsGroup;

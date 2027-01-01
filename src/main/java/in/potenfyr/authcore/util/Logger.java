@@ -36,6 +36,12 @@ public class Logger {
     this.logger = SLF4J_AVAILABLE ? LoggerFactory.getLogger(MOD_ID) : null;
   }
 
+  /** Login diagnostics use fixed messages and decision flags, never command arguments or packets. */
+  public void login(String message, Object... args) {
+    var config = AuthCoreServer.config;
+    if (config != null && config.debugMode) debug(false, "[Login] " + message, args);
+  }
+
   /**
    * Fallback console output used when slf4j is not on the runtime classpath.
    *
