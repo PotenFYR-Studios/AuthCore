@@ -421,8 +421,16 @@ login_response() (
       byte=$(timeout 8 od -An -tu1 -N1 <&7)
       timeout 8 head -c "$((length - 1))" <&7 >/dev/null || return 1
       echo "login route $1 received $byte, expected $2"
-      [ "$byte" -eq "$2" ]
-      return
+      [ "$byte" -eq "$2" ] || return 1
+      # Forge 1.16.5 installs its network filters after login success. Keep the socket open until then.
+      if [ "$MC_VERSION" = 1.16.5 ] && [ "$2" = 2 ]; then
+        for _ in {1..80}; do
+          log_has "LabLocal joined the game" && return 0
+          sleep 0.1
+        done
+        return 1
+      fi
+      return 0
     fi
   done
   return 1
