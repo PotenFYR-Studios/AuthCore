@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import in.potenfyr.authcore.AuthCoreServer;
+import in.potenfyr.authcore.security.PremiumIdentity;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundKeyPacket;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
@@ -62,17 +63,16 @@ abstract class ServerPremiumVerificationMixin {
     var config = AuthCoreServer.config;
     if (config != null && config.debugMode) {
       authCore$traceName = in.potenfyr.authcore.util.Sanitizer.logDetail(name);
-      var auth = config.session.authentication;
       authCore$helloNanos = System.nanoTime();
       authCore$loginStage = lookup ? "checking stored account" : verify ? "waiting for client session response" : "offline profile checks";
       AuthCoreServer.LOGGER.debug(false,
-          "[Login] {} | hello | online-mode={}, hybrid={}, premium-auto-login={}, allow-offline-players={}, proxy={}, UUID version={} | {}",
-          authCore$traceName, online, auth.onlineModeHybrid, auth.premiumAutoLogin,
-          auth.allowOfflinePlayers, config.session.proxySupport.enabled, claim == null ? "absent" : claim.version(),
+          "[Login] {} | hello | online-mode={}, online-players={}, offline-players={}, mojang-auth={}, hybrid={}, premium-auto-login={}, allow-offline-players={}, proxy={}, UUID version={} | {}",
+          authCore$traceName, online, config.session.onlinePlayers, config.session.offlinePlayers, config.session.routeNames(), config.session.mixedLogin(), config.session.premiumAutoLogin(),
+          config.session.allowsOfflinePlayers(), config.session.proxySupport.enabled, claim == null ? "absent" : claim.version(),
           authCore$loginStage);
       if (!online && verify && claim != null)
         AuthCoreServer.LOGGER.debug(false,
-            "[Login] {} | A version 4 UUID triggered premium verification. Offline launchers can also send random UUIDs. For password-only servers set premium-auto-login=false in session.conf.",
+            "[Login] {} | A version 4 UUID triggered premium verification. Offline launchers can also send random UUIDs. For password-only servers use online-mode=false and session.mojang-auth=[none] in session.conf.",
             authCore$traceName);
     }
   }
@@ -80,8 +80,6 @@ abstract class ServerPremiumVerificationMixin {
   @org.spongepowered.asm.mixin.Unique
   private void authCore$traceDisconnect(net.minecraft.network.chat.Component reason) {
     String stage = authCore$loginStage;
-    if (stage == null || AuthCoreServer.config == null || !AuthCoreServer.config.debugMode) return;
-    authCore$loginStage = null;
     /*? if >= 1.19 {*/
     String key = reason != null && reason.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text
         ? text.getKey() : "";
@@ -89,18 +87,22 @@ abstract class ServerPremiumVerificationMixin {
     /*String key = reason instanceof net.minecraft.network.chat.TranslatableComponent text
         ? text.getKey() : "";
     *//*?}*/
+    if ("multiplayer.disconnect.authservers_down".equals(key)) PremiumIdentity.warnSessionUnavailable(true);
+    if (stage == null || AuthCoreServer.config == null || !AuthCoreServer.config.debugMode) return;
+    authCore$loginStage = null;
     String hint = switch (key) {
       case "multiplayer.disconnect.unverified_username" ->
           "profile mismatch".equals(stage)
               ? "The verified name or UUID differed from the login claim. Check the launcher profile."
-              : "No matching session was confirmed. Sign back in through the launcher and retry.";
-      case "multiplayer.disconnect.authservers_down" ->
-          "Authentication service unavailable. Check server connectivity and service status.";
+              : "No matching session was confirmed. Sign back in through the launcher. If several players "
+                  + "are affected, check service status and server network access. This does not prove an IP block.";
+      case "multiplayer.disconnect.authservers_down" -> PremiumIdentity.SESSION_UNAVAILABLE;
       case "multiplayer.disconnect.not_whitelisted" ->
           "Minecraft denied access at the whitelist. Check the whitelist entry for this profile.";
       case "multiplayer.disconnect.slow_login" -> "Login timed out. Check latency and server load.";
       default -> "waiting for client session response".equals(stage)
-          ? "No session response received. Check the client log for Invalid session or a network error."
+          ? "No session response received. Check the client log for Invalid session or a network error. "
+              + "The server cannot tell whether the client's network blocked authentication."
           : "Check the adjacent Minecraft disconnect message and client log.";
     };
     AuthCoreServer.LOGGER.login("{} | +{} ms | disconnected | last stage: {} | {}", authCore$traceName,
@@ -129,8 +131,8 @@ abstract class ServerPremiumVerificationMixin {
     var config = AuthCoreServer.config;
     boolean verify;
     if (online) {
-      verify = config == null || !config.session.authentication.onlineModeHybrid
-          || !config.session.authentication.allowOfflinePlayers || config.session.proxySupport.enabled
+      verify = config == null || !config.session.mixedLogin()
+          || !config.session.allowsOfflinePlayers() || config.session.proxySupport.enabled
           || !in.potenfyr.authcore.compat.Compat.isOfflineUuid(hello.name(), hello.profileId());
     } else {
       // Some offline launchers send a nil or custom name-based UUID. Only v4 claims need proof.

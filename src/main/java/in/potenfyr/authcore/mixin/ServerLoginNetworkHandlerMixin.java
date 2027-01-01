@@ -73,9 +73,9 @@ abstract class ServerLoginNetworkHandlerMixin {
     // accept flow instead (no session check, offline UUID kept); when disallowed, disconnect
     // with a clear message.
     if (AuthCoreServer.isServerOnline()) {
-      if (!AuthCoreServer.config.session.authentication.onlineModeHybrid
+      if (!AuthCoreServer.config.session.mixedLogin()
           || AuthCoreServer.config.session.proxySupport.enabled) return;
-      if (!AuthCoreServer.config.session.authentication.allowOfflinePlayers) {
+      if (!AuthCoreServer.config.session.allowsOfflinePlayers()) {
         AuthCoreServer.LOGGER.login("{} | hybrid login rejected | allow-offline-players=false",
             in.potenfyr.authcore.util.Sanitizer.logDetail(username));
         this.disconnect(

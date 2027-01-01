@@ -130,7 +130,7 @@ public final class AuthCoreApi {
    */
   public static boolean register(UUID uuid, String username, String password) {
     if ((AuthCoreServer.server != null && !onServerThread()) || !isEnabled() || uuid == null || !in.potenfyr.authcore.util.Sanitizer.isSafeUsername(username)
-        || AuthCoreServer.config.session.authentication.reservePremiumNames
+        || AuthCoreServer.config.session.reservePremiumNames()
         || (AuthCoreServer.config.session.authentication.floodgateAutoLogin && username.startsWith("."))) return false;
     try {
       if (User.forJoin(username, uuid) != null) return false;

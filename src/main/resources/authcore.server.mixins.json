@@ -30,6 +30,7 @@
     "ServerInteractPacketMixin",
     "ServerPlayerCombatMixin",
     "ServerPlayerDeathMixin",
+    "SessionServiceMixin",
     "ServerPremiumVerificationMixin"
   ],
   "injectors": {
