@@ -265,7 +265,8 @@ public class ServerEvents {
         AuthCoreServer.consumePremiumVerified(
             uuid, in.potenfyr.authcore.compat.Compat.networkConnection(connection));
 
-    var auth = AuthCoreServer.config.session.authentication;
+    var session = AuthCoreServer.config.session;
+    var auth = session.authentication;
     boolean bedrock = in.potenfyr.authcore.network.McApiManager.isBedrockPlayer(uuid);
     boolean verifiedPremium = !bedrock && !AuthCoreServer.config.session.proxySupport.enabled
         && AuthCoreServer.isServerDetected()
@@ -280,10 +281,17 @@ public class ServerEvents {
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserBedrockPlayersNotAllowed);
       return;
     }
-    if (!verifiedPremium && (!auth.allowOfflinePlayers
-        || (onlineServer && !bedrock && (!auth.onlineModeHybrid || AuthCoreServer.config.session.proxySupport.enabled)))) {
+    if (!session.validLoginPolicy() || (verifiedPremium && !session.allowsOnlinePlayers())) {
+      String reason = session.validLoginPolicy() ? "Verified Java logins are disabled on this server."
+          : "Invalid AuthCore login policy. Contact the server operator.";
+      AuthCoreServer.LOGGER.login("{} | denied | {}", username, reason);
+      connection.disconnect(in.potenfyr.authcore.compat.Compat.text(reason));
+      return;
+    }
+    if (!verifiedPremium && (!session.allowsOfflinePlayers()
+        || (onlineServer && !bedrock && (!session.mixedLogin() || AuthCoreServer.config.session.proxySupport.enabled)))) {
       AuthCoreServer.LOGGER.debug(false,
-          "[Login] {} | account policy denied an unverified login | check allow-offline-players, online-mode-hybrid and proxy settings",
+          "[Login] {} | account policy denied an unverified login | check offline-players and proxy settings",
           username);
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserOfflinePlayersNotAllowed);
       return;
@@ -568,7 +576,8 @@ public class ServerEvents {
         username, user.isActiveSession.get(), user.uuid.equals(uuid),
         !user.isActiveSession.get() ? "not applicable" : sameIpOk ? "passed" : "failed", user.isRegistered.get());
 
-    if ((verifiedPremium || (user.isRegistered.get() && !user.isPremium && !user.premiumDowngradePending))
+    if (((verifiedPremium && (session.premiumAutoLogin() || user.isRegistered.get()))
+        || (user.isRegistered.get() && !user.isPremium && !user.premiumDowngradePending))
         && user.uuid.equals(uuid) && sameIpOk && user.isActiveSession.get()) {
 
       AuthCoreServer.LOGGER.login("{} | resuming an active session", username);
@@ -586,7 +595,7 @@ public class ServerEvents {
       user.isPremium = true;
     }
     boolean autoLogin =
-        AuthCoreServer.config.session.authentication.premiumAutoLogin
+        session.premiumAutoLogin()
             && verifiedPremium
             && (brandNew || user.isPremium || !user.isRegistered.get());
 
@@ -610,6 +619,9 @@ public class ServerEvents {
       user.login(player);
       return;
     }
+
+    if (verifiedPremium && !session.premiumAutoLogin())
+      AuthCoreServer.LOGGER.login("{} | verified Java session, password authentication required", username);
 
     // Only a successful password login may persist a downgrade.
     if (user.isPremium && !verifiedPremium) {

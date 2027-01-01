@@ -1920,11 +1920,22 @@ public final class Compat {
       for (java.lang.reflect.Method m : sessionService.getClass().getMethods()) {
         if (!m.getName().equals("hasJoinedServer") || m.getParameterCount() != 3) continue;
         Class<?> first = m.getParameterTypes()[0];
-        if (first == String.class) result = m.invoke(sessionService, username, digest, address);
+        Object account;
+        if (first == String.class) account = username;
         else if (first == com.mojang.authlib.GameProfile.class)
-          result =
-              m.invoke(sessionService, new com.mojang.authlib.GameProfile(null, username), digest, address);
+          account = new com.mojang.authlib.GameProfile(null, username);
         else continue;
+        try {
+          result = m.invoke(sessionService, account, digest, address);
+        } catch (java.lang.reflect.InvocationTargetException err) {
+          // Retry only a service failure on the IO worker, never a rejection or an invalid proof.
+          if (!AuthCoreServer.config.session.retrySession()
+              || !(err.getCause() instanceof com.mojang.authlib.exceptions.AuthenticationUnavailableException))
+            throw err;
+          AuthCoreServer.LOGGER.login("{} | session service unavailable, retrying once",
+              in.potenfyr.authcore.util.Sanitizer.logDetail(username));
+          result = m.invoke(sessionService, account, digest, address);
+        }
         break;
       }
       if (result instanceof com.mojang.authlib.GameProfile profile) return profile;
@@ -1934,7 +1945,18 @@ public final class Compat {
         if (profile instanceof com.mojang.authlib.GameProfile gp) return gp;
       }
       return null;
+    } catch (java.lang.reflect.InvocationTargetException err) {
+      Throwable cause = err.getCause();
+      if (cause instanceof com.mojang.authlib.exceptions.AuthenticationUnavailableException) {
+        in.potenfyr.authcore.security.PremiumIdentity.warnSessionUnavailable();
+        AuthCoreServer.LOGGER.login("{} | session service unavailable, continuing without premium proof",
+            in.potenfyr.authcore.util.Sanitizer.logDetail(username));
+      } else {
+        AuthCoreServer.LOGGER.login("Session check failed ({})", cause == null ? "unknown" : cause.getClass().getSimpleName());
+      }
+      return null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError err) {
+      AuthCoreServer.LOGGER.login("Session service integration failed ({})", err.getClass().getSimpleName());
       return null;
     }
   }

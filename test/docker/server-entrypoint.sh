@@ -215,9 +215,13 @@ fi
 WEB_TOKEN="${WEB_TOKEN:-authcore-test-token}"
 if [ "${FUNCTIONAL:-0}" = "1" ]; then
   mkdir -p "$SERVER_DIR/config/authcore"
+  offline_players=custom
+  online_players=custom
+  if [ "${AUTHCORE_HYBRID:-false}" = true ]; then offline_players=password; online_players=password; fi
   cat > "$SERVER_DIR/config/authcore/session.conf" <<EOF
 session {
-  authentication { online-mode-hybrid=${AUTHCORE_HYBRID:-false} }
+  offline-players=$offline_players
+  online-players=$online_players
   web-panel {
     enabled=true
     host="127.0.0.1"

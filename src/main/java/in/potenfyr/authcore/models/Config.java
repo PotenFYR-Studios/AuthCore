@@ -395,6 +395,59 @@ public class Config {
 
   @ConfigSerializable
   public static class Session {
+    @Comment("Verified Java players: auto, password on every join, or disable to reject. custom preserves legacy settings.")
+    public String onlinePlayers = "custom";
+
+    @Comment("""
+        Unverified players: disable or password on every join. auto also requires a password.
+        On online-mode=true, password or auto opts into mixed access (requires a supported hook
+        and enforce-secure-profile=false). custom preserves legacy settings. Restart after changes.""")
+    public String offlinePlayers = "custom";
+
+    @Comment("""
+        [session] checks ownership. [session, retry] retries a service outage once where AuthCore
+        owns the lookup. [none] skips AuthCore checks on offline servers, treating everyone as
+        unverified. Minecraft always controls its own checks. custom preserves legacy settings.""")
+    public java.util.List<String> mojangAuth = new java.util.ArrayList<>(java.util.List.of("custom"));
+
+    public boolean validLoginPolicy() {
+      var policies = java.util.Set.of("custom", "disable", "password", "auto");
+      return policies.contains(onlinePlayers) && policies.contains(offlinePlayers)
+          && (mojangAuth.equals(java.util.List.of("custom")) || mojangAuth.equals(java.util.List.of("none"))
+              || mojangAuth.equals(java.util.List.of("session")) || retrySession());
+    }
+
+    public boolean retrySession() {
+      return mojangAuth.equals(java.util.List.of("session", "retry"));
+    }
+
+    public boolean mixedLogin() {
+      return "custom".equals(offlinePlayers) ? authentication.onlineModeHybrid : allowsOfflinePlayers();
+    }
+
+    public boolean allowsOfflinePlayers() {
+      return "custom".equals(offlinePlayers) ? authentication.allowOfflinePlayers
+          : "password".equals(offlinePlayers) || "auto".equals(offlinePlayers);
+    }
+
+    public boolean allowsOnlinePlayers() {
+      return "custom".equals(onlinePlayers) || "password".equals(onlinePlayers) || "auto".equals(onlinePlayers);
+    }
+
+    public boolean verifiesPremium() {
+      if (mojangAuth.equals(java.util.List.of("custom")))
+        return !"custom".equals(onlinePlayers) || authentication.premiumAutoLogin;
+      return !mojangAuth.equals(java.util.List.of("none"));
+    }
+
+    public boolean premiumAutoLogin() {
+      return "custom".equals(onlinePlayers) ? authentication.premiumAutoLogin : "auto".equals(onlinePlayers);
+    }
+
+    public boolean sessionsEnabled(boolean verified) {
+      return enableSessions && (verified ? premiumAutoLogin() || "custom".equals(onlinePlayers)
+          : "custom".equals(offlinePlayers));
+    }
 
     @Comment(
         """

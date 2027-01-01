@@ -214,7 +214,7 @@ public class User {
   public Supplier<Boolean> isActiveSession =
       () ->
           (this.lastAuthenticatedMs > 0)
-              && (AuthCoreServer.config.session.enableSessions)
+              && (AuthCoreServer.config.session.sessionsEnabled(verifiedThisJoin))
               && ((System.currentTimeMillis() - this.lastAuthenticatedMs)
                   < AuthCoreServer.config.session.timeoutMs);
 
@@ -240,7 +240,7 @@ public class User {
 
   public boolean invite(ServerPlayer target) {
     if (!isActive || player.get() != target || !isInLobby.get() || isRegistered.get()
-        || Boolean.TRUE.equals(isPremium)) return false;
+        || (isPremium && !verifiedThisJoin)) return false;
     invitedPlayer = target;
     invitationExpires = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
     return true;
@@ -756,7 +756,7 @@ public class User {
     }
 
     if (AuthCoreServer.config.session.authentication.allowLoginAfterRegistration
-        || (this.isPremium && AuthCoreServer.config.session.authentication.premiumAutoLogin))
+        || (this.isPremium && AuthCoreServer.config.session.premiumAutoLogin()))
       this.login(player);
     else if (this.isInLobby.get()) {
       this.lobby.unlock();
@@ -849,7 +849,7 @@ public class User {
         "login", this.username, "logged in (server " + in.potenfyr.authcore.network.RedisManager.SERVER_ID + ")");
     in.potenfyr.authcore.network.RedisManager.publishSession(this.uuid, this.username);
 
-    if (AuthCoreServer.config.session.enableSessions) {
+    if (AuthCoreServer.config.session.sessionsEnabled(verifiedThisJoin)) {
       // Stop the PREVIOUS session's timeout first: a session resume calls login() again,
       // and without this the old timer stayed armed - it fired at the ORIGINAL deadline
       // and kicked freshly-authenticated players long before their real timeout.
@@ -858,7 +858,7 @@ public class User {
           TaskScheduler.getInstance()
               .setTimeout(
                   () -> {
-                    if (AuthCoreServer.config.session.enableSessions
+                    if (AuthCoreServer.config.session.sessionsEnabled(verifiedThisJoin)
                         && AuthCoreServer.config.session.kickAfterSessionTimeout
                         && this.isAuthenticated.get()
                         && this.isActive

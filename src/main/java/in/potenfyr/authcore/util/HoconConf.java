@@ -288,6 +288,13 @@ public class HoconConf {
       AuthCoreServer.config = new Config();
     } finally {
       in.potenfyr.authcore.security.SecurityConfiguration.enforce(AuthCoreServer.config);
+      var session = AuthCoreServer.config.session;
+      if (!session.validLoginPolicy())
+        AuthCoreServer.LOGGER.warn(false, "[Login] Invalid online-players, offline-players or mojang-auth in session.conf. Logins blocked.");
+      if ("auto".equals(session.offlinePlayers))
+        AuthCoreServer.LOGGER.warn(false, "[Login] offline-players=auto cannot verify ownership. A password is required every join.");
+      if (session.mojangAuth.equals(java.util.List.of("none")))
+        AuthCoreServer.LOGGER.warn(false, "[Login] mojang-auth=[none] treats all direct offline-server logins as unverified. Minecraft online verification is unchanged.");
       // cache-max-users was read from the config but never applied: the cache always used the
       // built-in 20000 regardless of the setting (boot and /authcore reload).
       in.potenfyr.authcore.models.User.applyCacheLimit();

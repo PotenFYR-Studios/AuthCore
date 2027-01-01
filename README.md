@@ -110,16 +110,34 @@ These changes apply to builds from this checkout. Published 1.0.3 jars can have 
 
 ## Login modes and account migration
 
-Set `online-mode` in `server.properties`. The authentication settings below belong under `session.authentication` in `config/authcore/session.conf`. Restart after changing the login policy.
+Minecraft reads `online-mode` from `server.properties`. For direct Java connections, put these three keys inside the existing `session` block of `config/authcore/session.conf` and restart.
 
-| Direct server | `online-mode` | Settings |
-|---|---|---|
-| Verified Java only | `true` | `online-mode-hybrid=false` |
-| Password accounts | `false` | `allow-offline-players=true`, `premium-auto-login=false` |
-| Password and verified Java accounts | `false` | `allow-offline-players=true`, `premium-auto-login=true` |
-| Online server with mixed access | `true` | `online-mode-hybrid=true`, `allow-offline-players=true`, `premium-auto-login=true`. Requires a compatible login hook and `enforce-secure-profile=false` in `server.properties`. |
+```hocon
+online-players = password
+offline-players = password
+mojang-auth = [session, retry]
+```
+
+This example verifies premium sessions, then asks both groups to register or log in on every join.
+
+| Player policy | `auto` | `password` | `disable` |
+|---|---|---|---|
+| `online-players` (verified) | Allow premium auto-login | Require a password after verification | Reject verified players |
+| `offline-players` (unverified) | Warn and require a password | Require a password | Reject unverified players |
+
+On an **online server**, setting `offline-players=password` or `auto` explicitly opens mixed access. This requires `enforce-secure-profile=false` and a compatible hook. Only the standard offline UUID for the name takes that route. For verified players only, set `offline-players=disable`.
+
+On an **offline server**, `mojang-auth=[session]` checks premium claims even when verified players are disabled. `[session, retry]` adds one retry for unavailable service on AuthCore-owned lookups. Minecraft controls its own session checks on online servers and 26.4.x. It can reject a connection before AuthCore can ask for a password. `[none]` skips AuthCore verification on offline servers. Everyone there uses the offline policy, so you cannot distinguish paid accounts. A password never proves premium ownership.
+
+Each key defaults to `custom` (use `[custom]` for the list) to preserve existing settings. Keep those defaults for proxies. Explicit password policies disable session resume. Passwordless premium accounts still need verified ownership before registration.
 
 Keep proxy support disabled for direct connections. Run `/authcore validate` to check the current policy or preview `premium`, `hybrid` or `proxy`. Back up the world and accounts together before enabling `premium-real-uuid`. A UUID change can affect inventories, claims and permissions.
+
+**Troubleshooting session failures**
+
+On older offline servers where AuthCore calls the session service directly, the optional retry repeats an unavailable lookup once. Minecraft-controlled verification still requires a valid session. If Minecraft reports that authentication is unavailable, AuthCore warns once per minute while failures continue. Check service status, DNS and outbound HTTPS to `sessionserver.mojang.com` from the server host. If a different network works, check routing and IP restrictions on the side that changed. A username rejection alone cannot confirm an IP block.
+
+Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]`. A missing client response points to the launcher or its connection. A failure after the client responds warrants checking the server's connection too. Verification failures never grant premium access. For a direct server that should use passwords only, use online-mode=false, mojang-auth=[none] and offline-players=password. Plan account migration first, since changing server mode can change player UUIDs and lock out passwordless accounts.
 
 * **Lobby commands** use exact allowlist entries. For a namespaced command such as `other:help`, add that full name if you intend to make it available before login. `/l` and `/reg` need `session.authentication.short-aliases=true`, a restart and unclaimed aliases.
 * **Bedrock** requires Geyser and Floodgate on a trusted deployment. The optional `floodgate-auto-login` path requires an unlinked player, a matching dot-prefixed name and an XUID-derived UUID. Linked players and existing password accounts receive no automatic grant.
@@ -641,7 +659,7 @@ Seven build targets produce 15 jars. The full matrix schedules 100 combinations 
 <details>
 <summary><b>Can offline and premium players both play on an online-mode server?</b></summary>
 <br>
-On this branch, direct online servers must set <code>session.authentication.online-mode-hybrid=true</code> and <code>allow-offline-players=true</code> for mixed access. This needs a compatible login hook and <code>enforce-secure-profile=false</code>. Existing mixed servers must opt in before upgrading. On direct <code>online-mode=false</code> servers use <code>premium-auto-login=true</code> and disable proxy support.
+For direct mixed access, use <code>session.offline-players=password</code> and choose <code>session.online-players=auto</code> or <code>password</code>. Online mixed access requires a compatible hook and <code>enforce-secure-profile=false</code>. See the <a href="#login-modes-and-account-migration">login modes</a> before changing existing servers.
 </details>
 
 <details>
