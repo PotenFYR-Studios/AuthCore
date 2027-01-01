@@ -83,6 +83,7 @@ logs/
 java-jars/
 
 # --- PotenFYR Studios: baseline hygiene ---
+.env
 .env.*
 !.env.example
 coverage/
