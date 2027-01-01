@@ -12,13 +12,12 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
-### January 1, 2027 · Minecraft 26.4 and 26.4.1
+### January 1, 2027 · Login fixes across Fabric, Forge and NeoForge
 
-- Updated the dedicated Fabric, Forge and NeoForge jars. Offline servers skip Mojang verification for nil and name-based UUIDs. Random version 4 UUIDs still trigger verification with premium auto-login enabled. For password-only servers set `premium-auto-login=false` under `session.authentication` in `config/authcore/session.conf`.
-- All three loaders detect server mode at the first login packet and trace timings, account lookup, session checks, lobby entry and authentication state.
-- Enable `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]` to see active settings, UUID version and where the connection stopped. Removed repeated portal messages in the lobby.
-- Tested offline joins on Forge 68.0.2 and NeoForge 26.4.1.9-beta. If 26.4.1.7-beta reports a duplicate `neoforge:vanilla_filter`, try 26.4.1.9-beta.
-- Strict online verification is unchanged. Retested Fabric 26.4.1 with offline profiles, unsigned sessions, whitelist denial and debug disabled.
+- Extended first-packet server mode detection and detailed login logs to 1.16–26.3, including dedicated Forge 1.16.5. Strict online verification stays enabled.
+- Offline servers skip Mojang checks for nil and name-based UUIDs. Random v4 UUIDs still trigger premium verification. Clients without a UUID use stored account rules. For password-only servers set `premium-auto-login=false` under `session.authentication` in `config/authcore/session.conf`.
+- Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]` to see settings, UUID version, timings, session checks, lobby transitions and disconnect guidance.
+- 26.4.x also reduces repeated lobby messages. Tested Forge 68.0.2 and NeoForge 26.4.1.9-beta. For duplicate `neoforge:vanilla_filter` on 26.4.1.7-beta try 26.4.1.9-beta.
 
 ### December 31 build update
 
