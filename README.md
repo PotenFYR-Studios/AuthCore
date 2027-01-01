@@ -1,36 +1,51 @@
-# AuthCore
+<!-- markdownlint-disable -->
+<div align="center">
 
-**Server-side login for Minecraft Java Edition** · Fabric, Forge and NeoForge · Velocity and BungeeCord
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:8b5cf6,50:ec4899,100:f97316&height=220&section=header&text=AuthCore&fontSize=52&fontColor=ffffff&fontAlignY=34&desc=The%20Fortress%20Framework%20for%20Minecraft%20Servers%20%C2%B7%20Fabric%20%C2%B7%20Forge%20%C2%B7%20NeoForge&descSize=18&descAlignY=55&animation=twinkling" width="100%" alt="AuthCore Banner"/>
 
-Give players a way to protect their accounts on an offline-mode server, or let verified Java players sign in automatically. AuthCore checks each login before players can move, chat or use their inventory. Players can join with their usual client. They don't need to install AuthCore.
+[![Typing SVG](https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=20&pause=1200&color=8B5CF6&center=true&vCenter=true&width=800&lines=The+Fortress+Framework+for+Minecraft+Servers+%F0%9F%8F%B0;One+Codebase+for+Minecraft+1.16+%E2%86%92+26.3;Fabric+%C2%B7+Forge+%C2%B7+NeoForge+%C2%B7+BungeeCord+%C2%B7+Velocity;By+PotenFYR+Studios)](https://github.com/PotenFYR-Studios/AuthCore)
 
-[**Download on Modrinth**](https://modrinth.com/mod/authcore/versions) · [GitHub releases](https://github.com/PotenFYR-Studios/AuthCore/releases/latest) · [Choose a jar](#-which-jar-do-i-need) · [Login settings](#login-modes-and-account-migration) · [Commands](#%EF%B8%8F-commands) · [Get help](#-community--contributing)
+<p align="center">
+  <a href="https://potenfyr.in"><img src="https://img.shields.io/badge/Website-potenfyr.in-8b5cf6?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=1c1e26" alt="Website" /></a>
+  <a href="#-documentation"><img src="https://img.shields.io/badge/Docs-Server%20Guide-8b5cf6?style=for-the-badge&logo=gitbook&logoColor=white&labelColor=1c1e26" alt="Documentation" /></a>
+  <a href="https://discord.com/invite/3G558gAbzZ"><img src="https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=1c1e26" alt="Discord" /></a>
+  <a href="https://modrinth.com/mod/authcore/versions"><img src="https://img.shields.io/badge/Modrinth-Download-1bd96a?style=for-the-badge&logo=modrinth&logoColor=white&labelColor=1c1e26" alt="Modrinth" /></a>
+  <a href="mailto:support@potenfyr.in"><img src="https://img.shields.io/badge/Email-support%40potenfyr.in-f97316?style=for-the-badge&logo=gmail&logoColor=white&labelColor=1c1e26" alt="Email" /></a>
+  <a href="https://github.com/PotenFYR-Studios/AuthCore"><img src="https://komarev.com/ghpvc/?username=PotenFYR-Studios-AuthCore&color=ec4899&style=for-the-badge&label=VIEW&labelColor=1c1e26" alt="View" /></a>
+</p>
 
-[![CI](https://github.com/PotenFYR-Studios/AuthCore/actions/workflows/ci.yml/badge.svg)](https://github.com/PotenFYR-Studios/AuthCore/actions/workflows/ci.yml)
-[![Modrinth downloads](https://img.shields.io/modrinth/dt/qs5rvacf?logo=modrinth&label=Modrinth)](https://modrinth.com/mod/authcore)
-[![Latest release](https://img.shields.io/github/v/release/PotenFYR-Studios/AuthCore)](https://github.com/PotenFYR-Studios/AuthCore/releases/latest)
+[![Release](https://img.shields.io/github/v/release/PotenFYR-Studios/AuthCore?style=flat-square&display_name=release&labelColor=1c1e26&color=2ea043)](https://github.com/PotenFYR-Studios/AuthCore/releases/latest)
+[![CI Build](https://img.shields.io/github/actions/workflow/status/PotenFYR-Studios/AuthCore/ci.yml?style=flat-square&labelColor=1c1e26&color=2ea043)](https://github.com/PotenFYR-Studios/AuthCore/actions/workflows/ci.yml)
+[![Minecraft Versions](https://img.shields.io/badge/Minecraft-1.16.0%20%E2%86%92%2026.4.1%20experimental-5865F2?style=flat-square&logo=minecraft&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-which-jar-do-i-need)
+[![Loaders](https://img.shields.io/badge/Loaders-Fabric%20%7C%20Forge%20%7C%20NeoForge%20%7C%20Velocity-f97316?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-multi-version--multi-loader-compatibility)
+[![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-b07219?style=flat-square&logo=openjdk&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#%E2%80%8D-building-from-source)
+[![Security Tests](https://img.shields.io/badge/Security%20Suite-385%20Checks-2ea043?style=flat-square&logo=shield&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-security-testing)
+[![License: Apache-2.0 + Commons Clause](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Commons%20Clause-8b5cf6?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore/blob/master/LICENSE)
 
-## 🚀 Quick Start in 5 Minutes
+<p align="center">
+  <b>AuthCore · Server-side Minecraft authentication for Fabric, Forge and NeoForge</b><br>
+  Protect player accounts with password login, verified Java sessions and optional two-factor authentication. Share logins across Velocity or BungeeCord servers with Redis. Players don't need to install AuthCore.
+</p>
 
-1. **Match the loader and Minecraft version.** Download one [server jar](#-which-jar-do-i-need). For example, a Fabric server on 1.21.4 uses `authcore-1.20.2-1.21-fabric-1.0.3.jar` with Java 21. On Fabric, install the matching Fabric API for event and command integration.
-2. **Stop the server.** Back up the world and accounts together. Replace any older AuthCore jar in `mods/`. For a Velocity or BungeeCord network, follow the [proxy setup](#-proxy--network-velocity--bungeecord) before opening the backend to players.
-3. **Start once to generate `config/authcore/`.** SQLite works locally by default. Choose a [login policy](#login-modes-and-account-migration) in `session.conf` and restart. Direct online-mode servers default to verified Java accounts only.
-4. **Run `/authcore validate` and test a join.** On a password server, follow the registration prompt, disconnect and reconnect to test `/login`. A verified player may skip the prompt when automatic login is enabled.
+<p align="center">
+  <a href="#-quick-start-in-5-minutes">Quick Start</a> •
+  <a href="#-what-is-authcore">What Is AuthCore?</a> •
+  <a href="#-which-jar-do-i-need">Jar Matrix</a> •
+  <a href="#%EF%B8%8F-commands">Commands</a> •
+  <a href="#%EF%B8%8F-configuration">Configuration</a> •
+  <a href="#%EF%B8%8F-detection-bypass-resistance">Security Model</a> •
+  <a href="#-documentation">Docs</a> •
+  <a href="#-community--contributing">Community</a>
+</p>
 
-> **Upgrading 1.0.3?** Builds share a version number. Check the [changelog](changelogs/changelog.md) and use the checksum from the same download source. Forge 1.16.5 and Minecraft 26.4–26.4.1 are experimental. [Forge 1.16.5 needs extra Java flags](#experimental-forge-1165).
+---
 
-## 🔎 What Is AuthCore?
+</div>
 
-| Server setup | What players and staff can do |
-|---|---|
-| Small private server | Approve new registrations by invitation and store accounts in SQLite. |
-| Public survival server | Add authenticator app codes (TOTP), email recovery, login limits and risk-based CAPTCHA challenges. |
-| Mixed community | Use password logins alongside verified Java sessions. Review UUID settings before migrating existing inventories. |
-| Proxy network | Share sessions over Redis so players can switch servers without repeating their login. |
-| Modded server | Use LuckPerms authentication contexts or check sessions through the [Java API](src/main/java/in/potenfyr/authcore/api/AuthCoreApi.java). |
+## 📑 Contents
 
-<details>
-<summary><b>All setup, administration and development guides</b></summary>
+<details open>
+<summary><b>Click to expand / collapse contents</b></summary>
 
 - [What Is AuthCore?](#-what-is-authcore)
 - [Changes in this checkout](#changes-in-this-checkout)
@@ -60,6 +75,25 @@ Give players a way to protect their accounts on an offline-mode server, or let v
 </details>
 
 ---
+
+## 🚀 Quick Start in 5 Minutes
+
+1. **Match the loader and Minecraft version.** Download one [server jar](#-which-jar-do-i-need). For example, a Fabric server on 1.21.4 uses `authcore-1.20.2-1.21-fabric-1.0.3.jar` with Java 21. On Fabric, install the matching Fabric API for event and command integration.
+2. **Stop the server.** Back up the world and accounts together. Replace any older AuthCore jar in `mods/`. For a Velocity or BungeeCord network, follow the [proxy setup](#-proxy--network-velocity--bungeecord) before opening the backend to players.
+3. **Start once to generate `config/authcore/`.** SQLite works locally by default. Choose a [login policy](#login-modes-and-account-migration) in `session.conf` and restart. Direct online-mode servers default to verified Java accounts only.
+4. **Run `/authcore validate` and test a join.** On a password server, follow the registration prompt, disconnect and reconnect to test `/login`. A verified player may skip the prompt when automatic login is enabled.
+
+> **Upgrading 1.0.3?** Builds share a version number. Check the [changelog](changelogs/changelog.md) and use the checksum from the same download source. Forge 1.16.5 and Minecraft 26.4–26.4.1 are experimental. [Forge 1.16.5 needs extra Java flags](#experimental-forge-1165).
+
+## 🔎 What Is AuthCore?
+
+| Server setup | What players and staff can do |
+|---|---|
+| Small private server | Approve new registrations by invitation and store accounts in SQLite. |
+| Public survival server | Add authenticator app codes (TOTP), email recovery, login limits and risk-based CAPTCHA challenges. |
+| Mixed community | Use password logins alongside verified Java sessions. Review UUID settings before migrating existing inventories. |
+| Proxy network | Share sessions over Redis so players can switch servers without repeating their login. |
+| Modded server | Use LuckPerms authentication contexts or check sessions through the [Java API](src/main/java/in/potenfyr/authcore/api/AuthCoreApi.java). |
 
 ## Changes in this checkout
 
@@ -631,6 +665,8 @@ We warmly welcome community contributions, bug reports, and feature proposals!
 
 <div align="center">
 
+[![Discord Server](https://img.shields.io/badge/Discord-Community_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=1c1e26)](https://discord.com/invite/3G558gAbzZ)
+[![Support Server](https://img.shields.io/badge/Support-Discord_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=1c1e26)](https://discord.com/invite/PRJASTKqwD)
 [![Website](https://img.shields.io/badge/Official_Website-potenfyr.in-8b5cf6?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=1c1e26)](https://potenfyr.in)
 
 </div>
@@ -654,4 +690,45 @@ See both files for the full license terms.
 
 ---
 
-Built by **[PotenFYR Studios](https://github.com/PotenFYR-Studios)** · [potenfyr.in](https://potenfyr.in)
+Built by **[PotenFYR Studios](https://github.com/PotenFYR-Studios)** · [potenfyr.in](https://potenfyr.in) · Part of the **PotenFYR Studios** open-source ecosystem.
+
+## 🌍 PotenFYR Studios Community
+
+Contributions make the open-source community such an amazing place to learn, inspire and create. Any contributions you make are **greatly appreciated** - see [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/PotenFYR-Studios/AuthCore/labels/good%20first%20issue). Security concerns: please use [SECURITY.md](SECURITY.md) (private vulnerability reporting), not public issues.
+
+<a href="https://github.com/PotenFYR-Studios/AuthCore/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=PotenFYR-Studios/AuthCore" alt="AuthCore contributors" />
+</a>
+<a href="https://github.com/PotenFYR-Studios/AuthCore/stargazers">
+  <img src="https://img.shields.io/github/stars/PotenFYR-Studios/AuthCore?style=social&label=Stars" alt="Live star count" />
+</a>
+<a href="https://github.com/PotenFYR-Studios/AuthCore/network/members">
+  <img src="https://img.shields.io/github/forks/PotenFYR-Studios/AuthCore?style=social&label=Forks" alt="Live fork count" />
+</a>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PotenFYR-Studios/.github/output/github-snake-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/PotenFYR-Studios/.github/output/github-snake.svg" />
+  <img alt="Contribution snake animation" src="https://raw.githubusercontent.com/PotenFYR-Studios/.github/output/github-snake.svg" width="100%" />
+</picture>
+
+---
+
+## ⭐ Star History
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=PotenFYR-Studios/AuthCore&type=Date&theme=dark" />
+  <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=PotenFYR-Studios/AuthCore&type=Date" />
+  <img alt="Star history chart for AuthCore" src="https://api.star-history.com/svg?repos=PotenFYR-Studios/AuthCore&type=Date" width="80%" />
+</picture>
+
+Live star history for **AuthCore**, served by [star-history.com](https://star-history.com).
+
+---
+
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:f97316,50:ec4899,100:8b5cf6&height=120&section=footer&text=Made%20with%20%E2%9D%A4%EF%B8%8F%20by%20PotenFYR%20Studios&fontSize=22&fontColor=ffffff&animation=twinkling" width="100%" alt="footer"/>
+
+</div>
+<!-- markdownlint-enable -->
