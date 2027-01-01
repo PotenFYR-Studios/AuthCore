@@ -264,6 +264,9 @@ public class AuthCoreSecurityTests {
             java.util.UUID.nameUUIDFromBytes(
                 "OfflinePlayer:sTEVE".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
     check("a Floodgate-style uuid is not real", !PremiumIdentity.isRealUuid(new java.util.UUID(0L, 42L)));
+    check("a nil UUID needs no session challenge", !PremiumIdentity.isRealUuid(new java.util.UUID(0L, 0L)));
+    check("a custom name UUID needs no session challenge",
+        !PremiumIdentity.isRealUuid(java.util.UUID.nameUUIDFromBytes(new byte[] {1, 2, 3})));
     check("null uuid is not real", !PremiumIdentity.isRealUuid(null));
 
     check("real uuid: off when the option is disabled", !PremiumIdentity.useRealUuid(false, false, false, false, false));

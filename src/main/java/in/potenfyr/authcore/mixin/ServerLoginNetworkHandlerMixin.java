@@ -76,6 +76,8 @@ abstract class ServerLoginNetworkHandlerMixin {
       if (!AuthCoreServer.config.session.authentication.onlineModeHybrid
           || AuthCoreServer.config.session.proxySupport.enabled) return;
       if (!AuthCoreServer.config.session.authentication.allowOfflinePlayers) {
+        AuthCoreServer.LOGGER.login("{} | hybrid login rejected | allow-offline-players=false",
+            in.potenfyr.authcore.util.Sanitizer.logDetail(username));
         this.disconnect(
             in.potenfyr.authcore.compat.Compat.text(
                     AuthCoreServer.messages.promptUserOfflinePlayersNotAllowed.logout.text)
@@ -88,11 +90,8 @@ abstract class ServerLoginNetworkHandlerMixin {
       return;
       *//*?} else {*/
       if (in.potenfyr.authcore.compat.Compat.loginAcceptOffline(this, username)) {
-        AuthCoreServer.LOGGER.debug(
-            true,
-            "Hybrid mode: offline-mode player \"{}\" accepted on an online-mode server "
-                + "(allow-offline-players enabled).",
-            username);
+        AuthCoreServer.LOGGER.login("{} | online-mode=true, hybrid=true | accepted offline UUID for password checks",
+            in.potenfyr.authcore.util.Sanitizer.logDetail(username));
         ci.cancel();
       }
       // Fail-safe: when the offline accept flow is unavailable on this version, vanilla
