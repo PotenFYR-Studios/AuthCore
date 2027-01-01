@@ -43,6 +43,19 @@ public final class PremiumIdentity {
 
   private PremiumIdentity() {}
 
+  public static final String SESSION_UNAVAILABLE =
+      "Minecraft session verification unavailable. Check service status, server DNS and outbound HTTPS "
+          + "to sessionserver.mojang.com. If another network works, check the public IP and routing. "
+          + "A block is possible, not confirmed. No premium access granted.";
+  private static long lastSessionWarning;
+
+  public static synchronized void warnSessionUnavailable() {
+    long now = System.nanoTime();
+    if (lastSessionWarning != 0 && now - lastSessionWarning < 60_000_000_000L) return;
+    lastSessionWarning = now;
+    AuthCoreServer.LOGGER.warn(false, "[Login] {}", SESSION_UNAVAILABLE);
+  }
+
   /** What the login tick has to do for one verified login. */
   public static final class Plan {
     public final Object hello;

@@ -163,7 +163,7 @@ public class AuthCoreServer {
   public static boolean isPremiumVerificationEnabled() {
     if (config == null) return false;
     if (isServerOnline()) return false;
-    if (!config.session.authentication.premiumAutoLogin) return false;
+    if (!config.session.premiumAutoLogin()) return false;
     if (config.session.proxySupport.enabled) return false;
     return true;
   }
@@ -290,7 +290,7 @@ public class AuthCoreServer {
     LOGGER.info(null, "    - 2FA (TOTP)              : {}",
         config != null && config.session.authentication.allowTOTPSupport ? "ENABLED" : "disabled");
     LOGGER.info(null, "    - Sessions                : {}",
-        config != null && config.session.enableSessions ? "enabled" : "disabled");
+        config != null && config.session.sessionsEnabled() ? "enabled" : "disabled");
     LOGGER.info(null, "    - Session IP Lock         : {}",
         config != null && config.session.sessionFromSameIPOnly ? "enabled" : "disabled");
     LOGGER.info(null, "    - Proxy/VPN Blocking      : {}",
@@ -332,8 +332,8 @@ public class AuthCoreServer {
             "password-hash-algorithm is 'md5' which is cryptographically broken! "
                 + "Strongly recommend switching to 'argon2' or 'bcrypt'.");
 
-      if (isServerDetected() && isServerOnline() && config.session.authentication.onlineModeHybrid
-          && config.session.authentication.allowOfflinePlayers && !config.session.proxySupport.enabled)
+      if (isServerDetected() && isServerOnline() && config.session.mixedLogin()
+          && config.session.allowsOfflinePlayers() && !config.session.proxySupport.enabled)
         LOGGER.warn(false, "Direct mixed login needs enforce-secure-profile=false in server.properties "
             + "for clients without a signed chat profile.");
 

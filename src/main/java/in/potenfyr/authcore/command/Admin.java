@@ -746,7 +746,7 @@ public class Admin {
       var auth = session.authentication;
       boolean online = AuthCoreServer.isServerOnline();
       boolean proxy = session.proxySupport.enabled;
-      boolean hybrid = online && auth.onlineModeHybrid && auth.allowOfflinePlayers && !proxy;
+      boolean hybrid = online && session.mixedLogin() && session.allowsOfflinePlayers() && !proxy;
       boolean handshake = AuthCoreServer.isPremiumVerificationEnabled() && !AuthCoreServer.premiumHandshakeUnavailable;
       if (!AuthCoreServer.isServerDetected()) {
         report.append("  [ERROR] Cannot determine online-mode. Check the running server.\n");
@@ -754,18 +754,25 @@ public class Admin {
       } else {
         report.append("  online-mode=").append(online).append(", policy=")
             .append(proxy ? "proxy" : hybrid ? "online hybrid" : online ? "vanilla" :
-                !auth.allowOfflinePlayers ? "verified only" : handshake ? "direct hybrid" : "password only")
-            .append(", premium-auto-login=").append(auth.premiumAutoLogin)
+                !session.allowsOfflinePlayers() ? "verified only" : handshake ? "direct hybrid" : "password only")
+            .append(", login-mode=").append(session.loginMode)
+            .append(", sessions=").append(session.sessionsEnabled())
+            .append(", premium-auto-login=").append(session.premiumAutoLogin())
             .append(", reserve-premium-names=").append(auth.reservePremiumNames).append('\n');
         report.append("  UUIDs: ").append(proxy ? "check proxy forwarding" :
             online || (handshake && auth.premiumRealUuid) ? "verified Mojang IDs, offline IDs for password players" :
             "offline IDs, including verified players").append('\n');
       }
+      if (!java.util.Set.of("custom", "mixed", "mixed-password", "premium", "premium-password").contains(session.loginMode)
+          || (proxy && !"custom".equals(session.loginMode))) {
+        report.append("  [ERROR] Check session.login-mode. Use custom with proxies.\n");
+        issues++;
+      }
       if (proxy && session.proxySupport.trustedProxies.isEmpty()) {
         report.append("  [ERROR] No trusted proxies configured. Forwarded IPs rejected.\n");
         issues++;
       }
-      if (!online && !handshake && (!auth.allowOfflinePlayers || auth.premiumRealUuid)) {
+      if (!online && !handshake && (!session.allowsOfflinePlayers() || auth.premiumRealUuid)) {
         report.append("  [ERROR] No direct session verification. Check proxy, runtime and premium-auto-login.\n");
         issues++;
       }
@@ -781,11 +788,11 @@ public class Admin {
       switch (target) {
         case "premium" -> {
           report.append("Use online-mode=true, online-mode-hybrid=false and proxy-support.enabled=false.\n");
-          if (!online || auth.onlineModeHybrid || proxy) issues++;
+          if (!online || session.mixedLogin() || proxy) issues++;
         }
         case "hybrid" -> {
           report.append("Use online-mode=false, allow-offline-players=true, premium-auto-login=true and proxy-support.enabled=false. Review premium-real-uuid before switching.\n");
-          if (online || !auth.allowOfflinePlayers || !handshake) issues++;
+          if (online || !session.allowsOfflinePlayers() || !handshake) issues++;
         }
         case "proxy" -> {
           report.append("Use online-mode=false, enable proxy-support, list trusted-proxies and restrict backend access. Verify forwarding at the proxy.\n");

@@ -55,6 +55,7 @@ public class AuthCoreSecurityTests {
     testRateLimiterHardening();
     testAccountBoundRecovery();
     testCommandTreePruning();
+    testLoginModes();
     testPremiumIdentity();
     testItemUseCallbackResult();
 
@@ -233,6 +234,30 @@ public class AuthCoreSecurityTests {
     check("disabled timeout has no displayed limit", timeout.forLatency(700) == 0);
   }
 
+  private static void testLoginModes() {
+    Config.Session session = new Config.Session();
+    session.authentication.allowOfflinePlayers = false;
+    session.enableSessions = true;
+    session.loginMode = "mixed-password";
+    check("mixed passwords require credentials on every join", session.mixedLogin()
+        && session.allowsOfflinePlayers() && !session.premiumAutoLogin() && !session.sessionsEnabled());
+    session.loginMode = "mixed";
+    check("mixed allows both login routes", session.mixedLogin()
+        && session.allowsOfflinePlayers() && session.premiumAutoLogin());
+    session.loginMode = "premium";
+    check("premium requires verification", !session.mixedLogin()
+        && !session.allowsOfflinePlayers() && session.premiumAutoLogin());
+    session.loginMode = "premium-password";
+    check("premium passwords require both proofs", !session.mixedLogin()
+        && !session.allowsOfflinePlayers() && !session.premiumAutoLogin() && !session.sessionsEnabled());
+    session.loginMode = "typo";
+    check("invalid modes cannot enable offline access", !session.mixedLogin()
+        && !session.allowsOfflinePlayers() && !session.sessionsEnabled());
+    session.loginMode = "custom";
+    check("custom restores individual settings", !session.allowsOfflinePlayers()
+        && session.premiumAutoLogin() && session.sessionsEnabled());
+  }
+
   private static void testPremiumIdentity() {
     System.out.println("== Premium identity (premium-skins / premium-real-uuid) ==");
     java.util.UUID offline =
@@ -242,6 +267,11 @@ public class AuthCoreSecurityTests {
     java.util.UUID other = java.util.UUID.fromString("853c80ef-3c37-49fd-aa49-938b674adae6");
 
     check("a Mojang uuid is recognised as real", PremiumIdentity.isRealUuid(real));
+    int warnings = in.potenfyr.authcore.AuthCoreServer.LOGGER.warnings;
+    PremiumIdentity.warnSessionUnavailable();
+    PremiumIdentity.warnSessionUnavailable();
+    check("an outage produces one warning across consecutive logins",
+        in.potenfyr.authcore.AuthCoreServer.LOGGER.warnings == warnings + 1);
     check("passwordless premium account requires verification even during an outage",
         PremiumIdentity.requiresVerifiedSession(true, false, false, offline));
     check("stored real identity requires verification in real UUID mode",

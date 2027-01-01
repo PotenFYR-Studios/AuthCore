@@ -110,16 +110,27 @@ These changes apply to builds from this checkout. Published 1.0.3 jars can have 
 
 ## Login modes and account migration
 
-Set `online-mode` in `server.properties`. The authentication settings below belong under `session.authentication` in `config/authcore/session.conf`. Restart after changing the login policy.
+Set `online-mode` in `server.properties`. In `config/authcore/session.conf`, set one `login-mode` inside the existing `session { ... }` block, then restart. For example, use `login-mode = mixed-password` for passwords on every Java join.
 
-| Direct server | `online-mode` | Settings |
+| Direct Java server | `online-mode` | `session.login-mode` |
 |---|---|---|
-| Verified Java only | `true` | `online-mode-hybrid=false` |
-| Password accounts | `false` | `allow-offline-players=true`, `premium-auto-login=false` |
-| Password and verified Java accounts | `false` | `allow-offline-players=true`, `premium-auto-login=true` |
-| Online server with mixed access | `true` | `online-mode-hybrid=true`, `allow-offline-players=true`, `premium-auto-login=true`. Requires a compatible login hook and `enforce-secure-profile=false` in `server.properties`. |
+| Verified players only | `true` | `premium` |
+| Verified players plus a password every join | `true` | `premium-password` |
+| Verified auto-login and offline passwords | `true` or `false` | `mixed` |
+| Verified and offline players both enter passwords | `true` | `mixed-password` |
+| Passwords without Mojang session checks | `false` | `mixed-password` |
+
+Both mixed presets on an online server require `enforce-secure-profile=false` and a compatible login hook. Only the standard offline UUID for the submitted name takes the offline route. A client without such a UUID must still pass vanilla verification. Choose a verified-only policy if all clients must prove ownership of their Java profiles.
+
+The default `custom` preserves your individual settings. Presets override `session.authentication.online-mode-hybrid`, `allow-offline-players` and `premium-auto-login` without rewriting them. Both password presets also disable session resumption. Use `custom` for proxies. Passwordless accounts still need verified ownership before registration.
 
 Keep proxy support disabled for direct connections. Run `/authcore validate` to check the current policy or preview `premium`, `hybrid` or `proxy`. Back up the world and accounts together before enabling `premium-real-uuid`. A UUID change can affect inventories, claims and permissions.
+
+**Troubleshooting session failures**
+
+On older offline servers where AuthCore calls the session service directly, it retries an unavailable lookup once. Minecraft-controlled verification still requires a valid session. If Minecraft reports that authentication is unavailable, AuthCore warns once per minute while failures continue. Check service status, DNS and outbound HTTPS to `sessionserver.mojang.com` from the server host. If a different network works, check routing and IP restrictions on the side that changed. A username rejection alone cannot confirm an IP block.
+
+Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]`. A missing client response points to the launcher or its connection. A failure after the client responds warrants checking the server's connection too. Verification failures never grant premium access. For a direct server that should use passwords only, see **Password accounts** above. Plan account migration first, since changing server mode can change player UUIDs and lock out passwordless accounts.
 
 * **Lobby commands** use exact allowlist entries. For a namespaced command such as `other:help`, add that full name if you intend to make it available before login. `/l` and `/reg` need `session.authentication.short-aliases=true`, a restart and unclaimed aliases.
 * **Bedrock** requires Geyser and Floodgate on a trusted deployment. The optional `floodgate-auto-login` path requires an unlinked player, a matching dot-prefixed name and an XUID-derived UUID. Linked players and existing password accounts receive no automatic grant.
@@ -641,7 +652,7 @@ Seven build targets produce 15 jars. The full matrix schedules 100 combinations 
 <details>
 <summary><b>Can offline and premium players both play on an online-mode server?</b></summary>
 <br>
-On this branch, direct online servers must set <code>session.authentication.online-mode-hybrid=true</code> and <code>allow-offline-players=true</code> for mixed access. This needs a compatible login hook and <code>enforce-secure-profile=false</code>. Existing mixed servers must opt in before upgrading. On direct <code>online-mode=false</code> servers use <code>premium-auto-login=true</code> and disable proxy support.
+For direct mixed access, use <code>session.login-mode=mixed</code> or <code>mixed-password</code>. Online mixed access requires a compatible hook and <code>enforce-secure-profile=false</code>. See the <a href="#login-modes-and-account-migration">login modes</a> before changing existing servers.
 </details>
 
 <details>

@@ -193,7 +193,7 @@ public final class CommandVisibility {
         Denial d = needLogin(u);
         if (d != null) return d;
         if (u.isPremium) return new Denial(msg().promptUserModeAlreadyOnline);
-        if (!AuthCoreServer.config.session.authentication.premiumAutoLogin)
+        if (!AuthCoreServer.config.session.premiumAutoLogin())
           return new Denial(msg().promptUserFeatureUnavailable);
         return null;
       };

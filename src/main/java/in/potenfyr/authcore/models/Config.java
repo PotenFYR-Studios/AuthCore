@@ -395,6 +395,42 @@ public class Config {
 
   @ConfigSerializable
   public static class Session {
+    @Comment("""
+        Java login preset for direct servers. Restart after changing. Use custom for proxies.
+        custom = use individual settings below (default)
+        premium = verified Java sessions only
+        premium-password = verified Java session plus password every join (online-mode=true)
+        mixed = verified auto-login and offline passwords
+        mixed-password = password every join for both types
+        Mixed on online-mode=true requires a supported offline UUID hook and enforce-secure-profile=false.
+        Presets leave the underlying custom settings intact.""")
+    public String loginMode = "custom";
+
+    // Resolve at use time so saving or reloading a preset never overwrites the custom policy.
+    public boolean mixedLogin() {
+      return switch (loginMode) {
+        case "mixed", "mixed-password" -> true;
+        case "custom" -> authentication.onlineModeHybrid;
+        default -> false;
+      };
+    }
+
+    public boolean allowsOfflinePlayers() {
+      return "custom".equals(loginMode) ? authentication.allowOfflinePlayers : mixedLogin();
+    }
+
+    public boolean premiumAutoLogin() {
+      return switch (loginMode) {
+        case "premium", "mixed" -> true;
+        case "custom" -> authentication.premiumAutoLogin;
+        default -> false;
+      };
+    }
+
+    public boolean sessionsEnabled() {
+      return enableSessions && ("custom".equals(loginMode) || premiumAutoLogin());
+    }
+
 
     @Comment(
         """

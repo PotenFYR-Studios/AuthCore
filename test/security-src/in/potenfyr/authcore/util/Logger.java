@@ -5,6 +5,7 @@ package in.potenfyr.authcore.util;
  * requires Minecraft) so pure-logic components can be tested without a server.
  */
 public class Logger {
+  public int warnings;
 
   public Logger(String modId) {}
 
@@ -19,6 +20,7 @@ public class Logger {
   }
 
   public <T> T warn(T value, String message, Object... args) {
+    warnings++;
     return value;
   }
 
