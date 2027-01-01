@@ -550,7 +550,7 @@ Set `debug-mode=true` in `config/authcore/settings.conf`, restart, reproduce the
 
 After testing, turn debug mode off and restart. Share only the relevant lines and remove player names, addresses and other identifying details.
 
-The January 1 Forge and NeoForge builds also trace elapsed milliseconds from the first login packet, account lookup time, session eligibility and account state. Follow one player through the log. For example, a new offline player can reach the lobby like this.
+The January 1 Fabric, Forge and NeoForge builds also trace elapsed milliseconds from the first login packet, account lookup time, session eligibility and account state. Follow one player through the log. For example, a new offline player can reach the lobby like this.
 
 ```text
 [Login] Alex | +42 ms | checking server admission, including bans and whitelist
