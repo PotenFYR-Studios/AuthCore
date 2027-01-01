@@ -63,15 +63,19 @@ abstract class ServerPremiumVerificationMixin {
       net.minecraft.server.MinecraftServer host, ServerboundHelloPacket hello) {
     if (host.usesAuthentication()) {
       var config = AuthCoreServer.config;
-      return config == null || !config.session.authentication.onlineModeHybrid
+      boolean verify = config == null || !config.session.authentication.onlineModeHybrid
           || !config.session.authentication.allowOfflinePlayers || config.session.proxySupport.enabled
           || !in.potenfyr.authcore.compat.Compat.isOfflineUuid(hello.name(), hello.profileId());
+      return AuthCoreServer.LOGGER.debug(verify,
+          "Login for {}: online-mode=true, vanilla session verification={}", hello.name(), verify);
     }
-    if (host.isSingleplayer() || !AuthCoreServer.isPremiumVerificationEnabled()
-        || in.potenfyr.authcore.compat.Compat.isOfflineUuid(hello.name(), hello.profileId()))
-      return false;
-    authCore$challenge = hello;
-    return true;
+    // Some offline launchers send a nil or custom name-based UUID. Only v4 claims need proof.
+    boolean verify = !host.isSingleplayer() && AuthCoreServer.isPremiumVerificationEnabled()
+        && in.potenfyr.authcore.security.PremiumIdentity.isRealUuid(hello.profileId());
+    if (verify) authCore$challenge = hello;
+    return AuthCoreServer.LOGGER.debug(verify,
+        "Login for {}: online-mode=false, UUID version={}, vanilla session verification={}",
+        hello.name(), hello.profileId().version(), verify);
   }
 
   // Dedicated servers only reach this callback after the session service succeeds.
@@ -81,6 +85,7 @@ abstract class ServerPremiumVerificationMixin {
     ServerboundHelloPacket hello = authCore$challenge;
     if (hello == null) return;
     if (!hello.profileId().equals(verified.id()) || !hello.name().equalsIgnoreCase(verified.name())) {
+      AuthCoreServer.LOGGER.debug(false, "Verified session did not match the login claim for {}", hello.name());
       ((ServerLoginPacketListenerImpl) (Object) this).disconnect(
           net.minecraft.network.chat.Component.translatable("multiplayer.disconnect.unverified_username"));
       ci.cancel();

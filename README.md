@@ -534,7 +534,8 @@ test/docker/run-tests.sh --groups 26.4.1 --all
 ```
 
 - **Built against**: Fabric Loader 0.20.1 with Fabric API 0.170.1, Forge 68.0.2 and NeoForge 26.4.1.7-beta.
-- Direct mixed login uses the vanilla 26.4.1 session exchange for premium claims. If verification fails, vanilla rejects the connection. Offline UUIDs follow the password path when allowed.
+- On offline servers with premium auto-login enabled, AuthCore requests vanilla session verification for version 4 UUIDs. Some launchers send a random version 4 UUID even in offline mode. If the client reports **Invalid session**, use the password accounts settings above for a password-only server, or launch with the standard offline UUID. A failed verification never grants password access on that connection.
+- For **Failed to verify username** with `online-mode=true`, sign back in through the launcher and retry against the same server with AuthCore temporarily removed on a test copy. Strict online mode uses vanilla verification. Enable AuthCore debug logging to see which login path was selected before the failure.
 
 ---
 
