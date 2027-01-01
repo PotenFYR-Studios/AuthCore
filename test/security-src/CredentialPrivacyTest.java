@@ -21,8 +21,8 @@ public final class CredentialPrivacyTest {
   public static void main(String[] args) throws Exception {
     checkDispatcher();
     var user = new User(UUID.randomUUID(), "TestPlayer", 1L, false);
-    check(!AuthCoreServer.config.session.authentication.onlineModeHybrid, "Vanilla online login by default");
-    check(AuthCoreServer.config.session.authentication.allowOfflinePlayers, "Offline access by default");
+    check(!AuthCoreServer.config.session.mixedLogin(), "Vanilla online login by default");
+    check(AuthCoreServer.config.session.allowsOfflinePlayers(), "Offline access by default");
     check(NameStatus.fromStatus(404) == NameStatus.AVAILABLE, "Absent profile");
     check(NameStatus.fromStatus(200) == NameStatus.RESERVED, "Existing profile");
     for (int code : new int[] {204, 301, 403, 429, 503})

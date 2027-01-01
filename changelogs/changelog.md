@@ -12,12 +12,13 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
-### January 1, 2027 · Login fixes across Fabric, Forge and NeoForge
+### January 2, 2027 · Login presets and service outages
 
-- Extended first-packet server mode detection and detailed login logs to 1.16–26.3, including dedicated Forge 1.16.5. Strict online verification stays enabled.
-- Offline servers skip Mojang checks for nil and name-based UUIDs. Random v4 UUIDs still trigger premium verification. Clients without a UUID use stored account rules. For password-only servers set `premium-auto-login=false` under `session.authentication` in `config/authcore/session.conf`.
-- Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]` to see settings, UUID version, timings, session checks, lobby transitions and disconnect guidance.
-- 26.4.x also reduces repeated lobby messages. Tested Forge 68.0.2 and NeoForge 26.4.1.9-beta. For duplicate `neoforge:vanilla_filter` on 26.4.1.7-beta try 26.4.1.9-beta.
+- Set `online-players` and `offline-players` to auto, enable, password or disable in the session block of `config/authcore/session.conf`. Offline defaults to server. Offline auto warns and requires a password. [Setup and migration](https://github.com/PotenFYR-Studios/AuthCore/blob/master/README.md#login-modes-and-account-migration).
+- `mojang-auth` supports [session], [session, retry] for one retry on AuthCore service outages, or [none] for local-only offline servers. Append profile to protect paid names at registration, never to auto-login. Minecraft controls its own verification. Defaults preserve existing rules.
+- Verified players retain premium status after password login. Outages trigger at most one warning per minute.
+- All loaders detect server mode on the first login packet. Offline servers skip Mojang checks for nil and name-based UUIDs. Set `debug-mode=true` in `config/authcore/settings.conf`, restart and search for `[Login]`.
+- For duplicate `neoforge:vanilla_filter` on 26.4.1.7-beta try 26.4.1.9-beta.
 
 ### December 31 build update
 

@@ -55,6 +55,7 @@ public class AuthCoreSecurityTests {
     testRateLimiterHardening();
     testAccountBoundRecovery();
     testCommandTreePruning();
+    testLoginModes();
     testPremiumIdentity();
     testItemUseCallbackResult();
 
@@ -233,6 +234,45 @@ public class AuthCoreSecurityTests {
     check("disabled timeout has no displayed limit", timeout.forLatency(700) == 0);
   }
 
+  private static void testLoginModes() {
+    Config.Session session = new Config.Session();
+    check("server follows vanilla by default", !session.mixedLogin() && session.allowsOfflinePlayers()
+        && session.sessionsEnabled(false) && session.premiumAutoLogin() && session.verifiesPremium());
+    session.onlinePlayers = "enable";
+    session.offlinePlayers = "enable";
+    check("enable permits password sessions", session.mixedLogin() && session.sessionsEnabled(true)
+        && session.sessionsEnabled(false) && !session.premiumAutoLogin() && session.validLoginPolicy());
+    session.onlinePlayers = "password";
+    session.offlinePlayers = "password";
+    check("password for both still verifies", session.mixedLogin() && session.verifiesPremium()
+        && session.allowsOnlinePlayers() && session.allowsOfflinePlayers()
+        && !session.premiumAutoLogin() && !session.sessionsEnabled(true) && !session.sessionsEnabled(false));
+    session.onlinePlayers = "disable";
+    session.offlinePlayers = "auto";
+    check("disabled verified route still checks, offline auto requires password", session.verifiesPremium()
+        && !session.allowsOnlinePlayers() && session.allowsOfflinePlayers() && !session.sessionsEnabled(false));
+    session.onlinePlayers = "auto";
+    session.offlinePlayers = "disable";
+    check("verified only", session.premiumAutoLogin() && !session.allowsOfflinePlayers() && !session.mixedLogin());
+    session.mojangAuth = java.util.List.of("none");
+    check("local only", session.validLoginPolicy() && !session.verifiesPremium());
+    session.mojangAuth = java.util.List.of("session");
+    check("single check", session.validLoginPolicy() && session.verifiesPremium() && !session.retrySession());
+    session.mojangAuth = java.util.List.of("session", "retry");
+    check("bounded retry", session.validLoginPolicy() && session.retrySession());
+    session.mojangAuth = java.util.List.of("session", "retry", "profile");
+    check("profile fallback protects names", session.validLoginPolicy() && session.reservePremiumNames()
+        && session.retrySession() && session.verifiesPremium());
+    session.mojangAuth = java.util.List.of("none", "profile");
+    check("profile lookup is never session proof", session.validLoginPolicy() && session.reservePremiumNames()
+        && !session.verifiesPremium() && !session.retrySession());
+    session.mojangAuth = java.util.List.of("none", "session");
+    check("conflicting routes rejected", !session.validLoginPolicy());
+    session.mojangAuth = java.util.List.of("session");
+    session.offlinePlayers = "typo";
+    check("unknown access denied", !session.validLoginPolicy() && !session.allowsOfflinePlayers());
+  }
+
   private static void testPremiumIdentity() {
     System.out.println("== Premium identity (premium-skins / premium-real-uuid) ==");
     java.util.UUID offline =
@@ -242,6 +282,11 @@ public class AuthCoreSecurityTests {
     java.util.UUID other = java.util.UUID.fromString("853c80ef-3c37-49fd-aa49-938b674adae6");
 
     check("a Mojang uuid is recognised as real", PremiumIdentity.isRealUuid(real));
+    int warnings = in.potenfyr.authcore.AuthCoreServer.LOGGER.warnings;
+    PremiumIdentity.warnSessionUnavailable(true);
+    PremiumIdentity.warnSessionUnavailable(true);
+    check("an outage produces one warning across consecutive logins",
+        in.potenfyr.authcore.AuthCoreServer.LOGGER.warnings == warnings + 1);
     check("passwordless premium account requires verification even during an outage",
         PremiumIdentity.requiresVerifiedSession(true, false, false, offline));
     check("stored real identity requires verification in real UUID mode",

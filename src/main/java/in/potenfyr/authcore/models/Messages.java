@@ -2774,7 +2774,7 @@ public class Messages {
   @Comment(
       """
             Kick reason (shown to user as feedback): offline (cracked) players are not allowed on this server.
-            • Shown when session.authentication.allow-offline-players is false and the server did
+            • Shown when session.offline-players is disable and the server did
               not verify the player as a genuine premium (Mojang) account.
             • Delay: 0 seconds""")
   public KickTemplate promptUserOfflinePlayersNotAllowed =

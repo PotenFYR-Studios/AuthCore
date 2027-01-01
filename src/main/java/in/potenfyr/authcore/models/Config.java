@@ -395,6 +395,65 @@ public class Config {
 
   @ConfigSerializable
   public static class Session {
+    @Comment("Verified Java players: auto signs in, password prompts every join, enable permits password sessions, disable rejects.")
+    public String onlinePlayers = "auto";
+
+    @Comment("""
+        Unverified players: server follows server.properties (offline servers only), disable rejects.
+        enable allows password sessions. password prompts every join. auto warns and uses password.
+        enable, password and auto opt into mixed access on online servers. Requires a supported hook
+        and enforce-secure-profile=false. Restart after changes.""")
+    public String offlinePlayers = "server";
+
+    @Comment("""
+        [session] checks premium claims. Append retry for one retry on AuthCore service outages.
+        Append profile to protect paid names at registration. This never grants premium access.
+        [none] skips AuthCore session checks on offline servers. Minecraft controls its own checks.""")
+    public java.util.List<String> mojangAuth = new java.util.ArrayList<>(java.util.List.of("session"));
+
+    public boolean validLoginPolicy() {
+      return (allowsOnlinePlayers() || "disable".equals(onlinePlayers))
+          && (allowsOfflinePlayers() || "disable".equals(offlinePlayers))
+          && (mojangAuth.equals(java.util.List.of("none"))
+              || mojangAuth.equals(java.util.List.of("session")) || retrySession()
+              || mojangAuth.equals(java.util.List.of("session", "profile"))
+              || mojangAuth.equals(java.util.List.of("none", "profile")));
+    }
+
+    public boolean retrySession() {
+      return mojangAuth.equals(java.util.List.of("session", "retry"))
+          || mojangAuth.equals(java.util.List.of("session", "retry", "profile"));
+    }
+
+    public boolean reservePremiumNames() {
+      return authentication.reservePremiumNames || mojangAuth.contains("profile");
+    }
+
+    public boolean mixedLogin() {
+      return !"server".equals(offlinePlayers) && allowsOfflinePlayers();
+    }
+
+    public boolean allowsOfflinePlayers() {
+      return "server".equals(offlinePlayers) || "enable".equals(offlinePlayers)
+          || "password".equals(offlinePlayers) || "auto".equals(offlinePlayers);
+    }
+
+    public boolean allowsOnlinePlayers() {
+      return "enable".equals(onlinePlayers) || "password".equals(onlinePlayers) || "auto".equals(onlinePlayers);
+    }
+
+    public boolean verifiesPremium() {
+      return mojangAuth.contains("session");
+    }
+
+    public boolean premiumAutoLogin() {
+      return "auto".equals(onlinePlayers);
+    }
+
+    public boolean sessionsEnabled(boolean verified) {
+      return enableSessions && (verified ? premiumAutoLogin() || "enable".equals(onlinePlayers)
+          : "server".equals(offlinePlayers) || "enable".equals(offlinePlayers));
+    }
 
     @Comment(
         """
@@ -518,21 +577,6 @@ public class Config {
 
       @Comment(
           """
-                    Automatically log in players with legitimate premium (Mojang) accounts without requiring a password.
-                    • Works on BOTH online-mode and offline-mode servers:
-                      - On online-mode servers the server's own session verification is used.
-                      - On offline-mode servers AuthCore runs the vanilla encryption handshake during
-                        login and verifies the session with the server's own Mojang session service -
-                        protected names stay reserved if verification fails.
-                    • Premium auto-login players are NEVER given an auto-generated password - their
-                      stored password stays null. If they later switch to offline mode they are
-                      asked to register a password.
-                    • Recommended for hybrid online/offline servers.
-                    • Default: true""")
-      public boolean premiumAutoLogin = true;
-
-      @Comment(
-          """
                     Show the real Mojang skin of verified premium players on OFFLINE-mode servers.
                     • An offline-mode server gives every player an offline UUID with no skin data, so
                       premium players appear with the default skin. With this enabled AuthCore attaches
@@ -541,7 +585,7 @@ public class Config {
                     • The player keeps their OFFLINE UUID - inventory, permissions, whitelist and every
                       other mod's data are untouched. Safe to enable on existing servers.
                     • Only applies to sessions AuthCore verified with Mojang (requires
-                      premium-auto-login, an offline-mode server and proxy-support disabled).
+                      mojang-auth with session, an offline-mode server and proxy-support disabled).
                     • No effect on online-mode servers (vanilla already sends skins there).
                     • Default: true""")
       public boolean premiumSkins = true;
@@ -572,25 +616,9 @@ public class Config {
                       offline UUID (restore the '.authcore-bak' files, or move the files back by hand).
                     • Best enabled on a NEW server, or right after switching an online-mode server to
                       offline-mode (premium players then keep their existing data).
-                    • Requires premium-auto-login, an offline-mode server and proxy-support disabled.
+                    • Requires mojang-auth with session, an offline-mode server and proxy-support disabled.
                     • Default: false""")
       public boolean premiumRealUuid = false;
-
-      @Comment(
-          """
-                    Allow offline (cracked) players to join and register/login.
-                    • When false, ONLY players the server verified as genuine premium (Mojang)
-                      accounts may join - offline players are kicked with a clear message on
-                      arrival (and can never register/login/session-resume).
-                    • On online-mode servers vanilla already rejects offline players at login, so
-                      this mainly matters on offline-mode servers, where it effectively makes the
-                      server premium-only (online-mode players still auto-login through the handshake
-                      verification).
-                    • Default: true""")
-      public boolean allowOfflinePlayers = true;
-
-      @Comment("Explicitly allow offline UUID logins on online-mode=true servers. Requires allow-offline-players and a supported login hook.")
-      public boolean onlineModeHybrid = false;
 
       @Comment("Check new offline Java names with Minecraft Services. Deny registration during lookup outages.")
       public boolean reservePremiumNames = false;

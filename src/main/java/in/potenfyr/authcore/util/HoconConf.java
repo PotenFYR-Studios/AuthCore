@@ -264,6 +264,20 @@ public class HoconConf {
     return root;
   }
 
+  // Translate old switches before Configurate fills missing keys with defaults.
+  private static void migrateLoginPolicy(org.spongepowered.configurate.ConfigurationNode session)
+      throws ConfigurateException {
+    var auth = session.node("authentication");
+    if (session.node("online-players").virtual() && !auth.node("premium-auto-login").getBoolean(true)) {
+      session.node("online-players").set("enable");
+      if (session.node("mojang-auth").virtual()) session.node("mojang-auth").set(java.util.List.of("none"));
+    }
+    if (session.node("offline-players").virtual()) {
+      if (!auth.node("allow-offline-players").getBoolean(true)) session.node("offline-players").set("disable");
+      else if (auth.node("online-mode-hybrid").getBoolean(false)) session.node("offline-players").set("enable");
+    }
+  }
+
   /**
    * Loads the configuration from the split files. If a file does not exist, it is created with
    * the bundled defaults on the first save.
@@ -273,6 +287,7 @@ public class HoconConf {
       ObjectMapper<Config> mapper = ObjectMapper.factory().get(Config.class);
 
       var node = buildMergedNode();
+      migrateLoginPolicy(node.node("session"));
       AuthCoreServer.config = mapper.load(node);
 
       // Apply distributed Redis config overrides on top of the local settings
@@ -288,6 +303,13 @@ public class HoconConf {
       AuthCoreServer.config = new Config();
     } finally {
       in.potenfyr.authcore.security.SecurityConfiguration.enforce(AuthCoreServer.config);
+      var session = AuthCoreServer.config.session;
+      if (!session.validLoginPolicy())
+        AuthCoreServer.LOGGER.warn(false, "[Login] Invalid online-players, offline-players or mojang-auth in session.conf. Logins blocked.");
+      if ("auto".equals(session.offlinePlayers))
+        AuthCoreServer.LOGGER.warn(false, "[Login] offline-players=auto cannot verify ownership. A password is required every join.");
+      if (session.mojangAuth.contains("none"))
+        AuthCoreServer.LOGGER.warn(false, "[Login] mojang-auth=[none] treats all direct offline-server logins as unverified. Minecraft online verification is unchanged.");
       // cache-max-users was read from the config but never applied: the cache always used the
       // built-in 20000 regardless of the setting (boot and /authcore reload).
       in.potenfyr.authcore.models.User.applyCacheLimit();
@@ -398,6 +420,7 @@ public class HoconConf {
         applied++;
       }
 
+      migrateLoginPolicy(node.node("session"));
       AuthCoreServer.config = mapper.load(node);
       redisOverridesActive = true;
 
