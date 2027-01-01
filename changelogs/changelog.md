@@ -15,7 +15,8 @@ All notable changes to AuthCore, from the first alpha to the current release.
 ### January 1, 2027 · Fabric 26.4 and 26.4.1
 
 - Replaced `authcore-26.4.1-fabric-1.0.3.jar`. Offline servers now skip Mojang session verification for nil and custom name-based UUIDs. Launchers that send random version 4 UUIDs still trigger verification when premium auto-login is enabled. For password-only servers, set `premium-auto-login=false` under `session.authentication` in `config/authcore/session.conf` and restart.
-- Debug logging now shows whether a login requests session verification. Strict online verification is unchanged. Tested offline lobby entry and signed-in auto-login on a dedicated Fabric 26.4 server.
+- Enable `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]` to see the effective settings, UUID version, session check and where the connection stopped. The log distinguishes a missing client response, failed verification and a whitelist denial. Removed repeated portal messages while waiting in the lobby.
+- Strict online verification is unchanged. Tested offline lobby entry and signed-in auto-login on a dedicated Fabric 26.4 server.
 
 ### December 31 build update
 

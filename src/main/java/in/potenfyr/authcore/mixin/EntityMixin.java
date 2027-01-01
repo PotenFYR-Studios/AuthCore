@@ -109,11 +109,6 @@ public abstract class EntityMixin {
   private boolean blockLobbyPortal() {
     if (!((Object) this instanceof Player player)) return false;
     User user = User.getUser(player);
-    if (user != null && user.isInLobby.get()) {
-      AuthCoreServer.LOGGER.debug(
-          false, "{} | portal travel blocked in the limbo", user.username);
-      return true;
-    }
-    return false;
+    return user != null && user.isInLobby.get();
   }
 }

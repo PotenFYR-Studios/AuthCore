@@ -537,6 +537,19 @@ test/docker/run-tests.sh --groups 26.4.1 --all
 - On offline servers with premium auto-login enabled, AuthCore requests vanilla session verification for version 4 UUIDs. Some launchers send a random version 4 UUID even in offline mode. If the client reports **Invalid session**, use the password accounts settings above for a password-only server, or launch with the standard offline UUID. A failed verification never grants password access on that connection.
 - For **Failed to verify username** with `online-mode=true`, sign back in through the launcher and retry against the same server with AuthCore temporarily removed on a test copy. Strict online mode uses vanilla verification. Enable AuthCore debug logging to see which login path was selected before the failure.
 
+#### Troubleshoot a Fabric 26.4 or 26.4.1 login
+
+Set `debug-mode=true` in `config/authcore/settings.conf`, restart, reproduce the issue once and search `logs/latest.log` for `[Login]` and the player name. The first line shows the active login settings and the UUID version. A version 4 UUID alone does not prove account ownership.
+
+| Log message | What to check |
+|---|---|
+| `No session response received` | The client disconnected before answering. Check its log for an invalid session or network error. The server cannot see the client-side reason. |
+| `No matching session was confirmed` | Sign back in through the launcher. On an offline server, check whether the launcher sent a random version 4 UUID and premium auto-login requested verification. |
+| `Authentication service unavailable` | Check the server's connectivity and authentication service status. |
+| `Minecraft denied access at the whitelist` | Check the whitelist entry for the active profile. If you also see `session verified`, authentication succeeded. |
+
+After testing, turn debug mode off and restart. Share only the relevant lines and remove player names, addresses and other identifying details.
+
 ---
 
 ## 🧪 Security Testing

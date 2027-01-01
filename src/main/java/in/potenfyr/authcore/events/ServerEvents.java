@@ -277,6 +277,9 @@ public class ServerEvents {
     }
     if (!verifiedPremium && (!auth.allowOfflinePlayers
         || (onlineServer && !bedrock && (!auth.onlineModeHybrid || AuthCoreServer.config.session.proxySupport.enabled)))) {
+      AuthCoreServer.LOGGER.debug(false,
+          "[Login] {} | account policy denied an unverified login | check allow-offline-players, online-mode-hybrid and proxy settings",
+          username);
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserOfflinePlayersNotAllowed);
       return;
     }
@@ -290,6 +293,9 @@ public class ServerEvents {
         verifiedPremium, user.isPremium || user.premiumDowngradePending, user.isRegistered.get(),
         AuthCoreServer.isPremiumRealUuidEnabled(), user.uuid, uuid)) {
       SecurityLog.log("PREMIUM_SESSION_UNVERIFIED", "Rejected conflicting account identity");
+      AuthCoreServer.LOGGER.debug(false,
+          "[Login] {} | account identity check failed | verify the original account and review any UUID migration",
+          username);
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserPremiumSessionUnverified);
       return;
     }

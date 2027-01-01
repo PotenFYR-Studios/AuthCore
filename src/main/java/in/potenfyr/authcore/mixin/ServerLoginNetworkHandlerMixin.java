@@ -118,8 +118,9 @@ abstract class ServerLoginNetworkHandlerMixin {
     // Bedrock players are only ever recognised through the Floodgate API, so without Floodgate
     // there is nothing to allow or block.)
 
-    AuthCoreServer.LOGGER.debug(
-        "Detected offline-mode player \"{}(uuid: {})\" sending hello packet", username, uuid);
+    /*? if < 26.4 {*/
+    AuthCoreServer.LOGGER.debug(false, "[Login] {} | hello | standard offline UUID", username);
+    /*?}*/
   }
 
   /**
