@@ -48,7 +48,7 @@ Give players a way to protect their accounts on an offline-mode server, or let v
 - [🔁 Proxy & Network Integration (Velocity / BungeeCord)](#-proxy--network-velocity--bungeecord)
 - [⚡ Performance & Resource Tuning](#-performance)
 - [🔮 Multi-Version & Multi-Loader Compatibility](#-multi-version--multi-loader-compatibility)
-- [🧑‍💻 Building From Source](#-building-from-source)
+- [🧑‍💻 Building From Source](#%E2%80%8D-building-from-source)
 - [🧪 Security Testing](#-security-testing)
 - [🐳 Docker Verification (Host Tests)](#-docker-verification-host-tests)
 - [📚 Documentation](#-documentation)
