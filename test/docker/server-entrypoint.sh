@@ -215,9 +215,13 @@ fi
 WEB_TOKEN="${WEB_TOKEN:-authcore-test-token}"
 if [ "${FUNCTIONAL:-0}" = "1" ]; then
   mkdir -p "$SERVER_DIR/config/authcore"
+  server_mode=custom
+  premium_login=custom
+  if [ "${AUTHCORE_HYBRID:-false}" = true ]; then server_mode=mixed; premium_login=password; fi
   cat > "$SERVER_DIR/config/authcore/session.conf" <<EOF
 session {
-  authentication { online-mode-hybrid=${AUTHCORE_HYBRID:-false} }
+  server-mode=$server_mode
+  premium-login=$premium_login
   web-panel {
     enabled=true
     host="127.0.0.1"

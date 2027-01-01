@@ -395,6 +395,45 @@ public class Config {
 
   @ConfigSerializable
   public static class Session {
+    @Comment("""
+        Direct Java access. Use custom for existing settings and proxies.
+        premium = verified players only. mixed = verified players and offline passwords.
+        offline = password accounts without session verification (requires online-mode=false).
+        Mixed on online-mode=true needs a supported offline UUID hook and enforce-secure-profile=false.
+        This never changes server.properties. Restart after changing.""")
+    public String serverMode = "custom";
+
+    @Comment("""
+        auto = allow verified premium auto-login. password = require a password on every Java join,
+        including after verification, and disable session resume. custom = use existing settings.""")
+    public String premiumLogin = "custom";
+
+    // Resolve on read so switching back to custom restores the administrator's settings.
+    public boolean mixedLogin() {
+      return "custom".equals(serverMode) ? authentication.onlineModeHybrid : "mixed".equals(serverMode);
+    }
+
+    public boolean allowsOfflinePlayers() {
+      return "custom".equals(serverMode) ? authentication.allowOfflinePlayers
+          : "mixed".equals(serverMode) || "offline".equals(serverMode);
+    }
+
+    public boolean verifiesPremium() {
+      return switch (serverMode) {
+        case "premium", "mixed" -> true;
+        case "custom" -> !"custom".equals(premiumLogin) || authentication.premiumAutoLogin;
+        default -> false;
+      };
+    }
+
+    public boolean premiumAutoLogin() {
+      return verifiesPremium() && ("custom".equals(premiumLogin)
+          ? authentication.premiumAutoLogin : "auto".equals(premiumLogin));
+    }
+
+    public boolean sessionsEnabled() {
+      return enableSessions && ("custom".equals(premiumLogin) || "auto".equals(premiumLogin));
+    }
 
     @Comment(
         """
