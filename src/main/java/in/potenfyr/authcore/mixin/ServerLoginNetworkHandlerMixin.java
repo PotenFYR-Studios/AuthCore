@@ -75,6 +75,12 @@ abstract class ServerLoginNetworkHandlerMixin {
     if (AuthCoreServer.isServerOnline()) {
       var policy = AuthCoreServer.config.session;
       if (policy.proxySupport.enabled) return;
+      boolean hybrid = policy.mixedLogin() && policy.allowsOfflinePlayers();
+      if (!hybrid && !"disable".equals(policy.offlinePlayers) && !policy.ignoresPremium()) {
+        // Strict online-mode: let Minecraft run its native session challenge. This proves the
+        // connection is rejected by the real session check instead of an AuthCore-only denial.
+        return;
+      }
       String denial = AuthCoreServer.messages.loginDenials.denied(policy, true, false);
       if (denial != null) {
         AuthCoreServer.LOGGER.login("{} | online server rejected offline UUID | offline-players={}",
