@@ -1,0 +1,74 @@
+name: Publish Modrinth release
+
+# Manual retry path: publish the jars already attached to a GitHub Release to Modrinth
+# using the same script the CI release job uses. Useful when GitHub release publishing
+# succeeded but Modrinth was temporarily unavailable (or its token was rotated).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: AuthCore version to publish (without the v prefix)
+        required: true
+        default: "1.0.3"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-modrinth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - name: Download validated release jars
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VER: ${{ inputs.version }}
+        run: |
+          mkdir -p release
+          gh release download "v$VER" --pattern 'authcore-*.jar' --pattern 'SHA256SUMS' --dir release
+          ( cd release && sha256sum -c SHA256SUMS )
+
+      - name: Extract changelog section for this version
+        env:
+          VER: ${{ inputs.version }}
+        run: |
+          awk -v ver="$VER" '
+            /^## / {
+              field = $2
+              if (field == "[" ver "]") { in_section = 1; next }
+              else if (in_section) exit
+              next
+            }
+            in_section { print }
+          ' changelogs/changelog.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "Release of AuthCore $VER - see changelogs/changelog.md for details." > release-notes.md
+          fi
+          { echo; echo "---"; echo "Build: \`${GITHUB_SHA::7}\` ($(date -u '+%Y-%m-%d %H:%M UTC'))"; } >> release-notes.md
+
+      - name: Publish release to Modrinth
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_PROJECT: ${{ vars.MODRINTH_PROJECT_ID }}
+          VER: ${{ inputs.version }}
+        run: bash .github/scripts/publish-modrinth.sh
+
+      - name: Commit refreshed Modrinth links
+        env:
+          VER: ${{ inputs.version }}
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README Modrinth links already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "Update Modrinth v${VER} links [skip actions]"
+          git push origin HEAD:master

@@ -98,11 +98,23 @@ for JAR in "${JARS[@]}"; do
   fi
   IFS='|' read -r LABEL LOADERS GAMES VERSION_TYPE DEPENDENCIES JAVA <<< "$META"
 
+  FULL_CHANGELOG_LINK="[Full changelog](https://github.com/PotenFYR-Studios/AuthCore/blob/master/changelogs/changelog.md)"
   CHANGELOG="**${LABEL} · Java ${JAVA}**
 
 ${NOTES}
 
-[Full changelog](https://github.com/PotenFYR-Studios/AuthCore/blob/master/changelogs/changelog.md)"
+${FULL_CHANGELOG_LINK}"
+  # Modrinth limits the changelog field to 65536 characters. The full 1.0.3 section is much
+  # longer, so keep the newest entries concise and always preserve the full-changelog link.
+  if [ "${#CHANGELOG}" -gt 21000 ]; then
+    CHANGELOG="${CHANGELOG:0:19000}"
+    CHANGELOG="${CHANGELOG%$'\n'*}"
+    CHANGELOG="${CHANGELOG}
+
+... release notes truncated; see the full changelog link below.
+
+${FULL_CHANGELOG_LINK}"
+  fi
 
   DATA="$(jq -cn \
     --arg project_id "$PROJECT" \
@@ -125,7 +137,7 @@ ${NOTES}
   RESPONSE="$(curl -sS -X POST "$API/version" \
     -H "Authorization: $MODRINTH_TOKEN" \
     -H "User-Agent: $USER_AGENT" \
-    -F "data=$DATA" \
+    --form-string "data=$DATA" \
     -F "file=@$JAR;filename=$JAR_NAME")"
   NEW_ID="$(printf '%s' "$RESPONSE" | jq -r '.id // empty' 2>/dev/null || true)"
   if [ -z "$NEW_ID" ]; then
