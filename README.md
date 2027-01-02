@@ -3,7 +3,7 @@
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:8b5cf6,50:ec4899,100:f97316&height=220&section=header&text=AuthCore&fontSize=52&fontColor=ffffff&fontAlignY=34&desc=The%20Fortress%20Framework%20for%20Minecraft%20Servers%20%C2%B7%20Fabric%20%C2%B7%20Forge%20%C2%B7%20NeoForge&descSize=18&descAlignY=55&animation=twinkling" width="100%" alt="AuthCore Banner"/>
 
-[![Typing SVG](https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=20&pause=1200&color=8B5CF6&center=true&vCenter=true&width=800&lines=The+Fortress+Framework+for+Minecraft+Servers+%F0%9F%8F%B0;One+Codebase+for+Minecraft+1.16+%E2%86%92+26.3;Fabric+%C2%B7+Forge+%C2%B7+NeoForge+%C2%B7+BungeeCord+%C2%B7+Velocity;By+PotenFYR+Studios)](https://github.com/PotenFYR-Studios/AuthCore)
+[![Typing SVG](https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=20&pause=1200&color=8B5CF6&center=true&vCenter=true&width=800&lines=The+Fortress+Framework+for+Minecraft+Servers+%F0%9F%8F%B0;One+Codebase+for+Minecraft+1.16+%E2%86%92+26.4.1;Fabric+%C2%B7+Forge+%C2%B7+NeoForge+%C2%B7+BungeeCord+%C2%B7+Velocity;By+PotenFYR+Studios)](https://github.com/PotenFYR-Studios/AuthCore)
 
 <p align="center">
   <a href="https://potenfyr.in"><img src="https://img.shields.io/badge/Website-potenfyr.in-8b5cf6?style=for-the-badge&logo=googlechrome&logoColor=white&labelColor=1c1e26" alt="Website" /></a>
@@ -16,10 +16,10 @@
 
 [![Release](https://img.shields.io/github/v/release/PotenFYR-Studios/AuthCore?style=flat-square&display_name=release&labelColor=1c1e26&color=2ea043)](https://github.com/PotenFYR-Studios/AuthCore/releases/latest)
 [![CI Build](https://img.shields.io/github/actions/workflow/status/PotenFYR-Studios/AuthCore/ci.yml?style=flat-square&labelColor=1c1e26&color=2ea043)](https://github.com/PotenFYR-Studios/AuthCore/actions/workflows/ci.yml)
-[![Minecraft Versions](https://img.shields.io/badge/Minecraft-1.16.0%20%E2%86%92%2026.4.1%20experimental-5865F2?style=flat-square&logo=minecraft&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-which-jar-do-i-need)
+[![Minecraft Versions](https://img.shields.io/badge/Minecraft-1.16%20%E2%86%92%2026.4.1%20experimental-5865F2?style=flat-square&logo=minecraft&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-which-jar-do-i-need)
 [![Loaders](https://img.shields.io/badge/Loaders-Fabric%20%7C%20Forge%20%7C%20NeoForge%20%7C%20Velocity-f97316?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-multi-version--multi-loader-compatibility)
 [![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-b07219?style=flat-square&logo=openjdk&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#%E2%80%8D-building-from-source)
-[![Security Tests](https://img.shields.io/badge/Security%20Suite-385%20Checks-2ea043?style=flat-square&logo=shield&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-security-testing)
+[![Security Tests](https://img.shields.io/badge/Security%20Suite-428%20Checks-2ea043?style=flat-square&logo=shield&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-security-testing)
 [![License: Apache-2.0 + Commons Clause](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Commons%20Clause-8b5cf6?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore/blob/master/LICENSE)
 
 <p align="center">
@@ -48,7 +48,7 @@
 <summary><b>Click to expand / collapse contents</b></summary>
 
 - [What Is AuthCore?](#-what-is-authcore)
-- [Changes in this checkout](#changes-in-this-checkout)
+- [Release highlights](#release-highlights)
 - [Login modes and account migration](#login-modes-and-account-migration)
 - [✨ What's New in 1.0.3](#-whats-new-in-103)
 - [🚀 Quick Start in 5 Minutes](#-quick-start-in-5-minutes)
@@ -95,12 +95,14 @@
 | Proxy network | Share sessions over Redis so players can switch servers without repeating their login. |
 | Modded server | Use LuckPerms authentication contexts or check sessions through the [Java API](src/main/java/in/potenfyr/authcore/api/AuthCoreApi.java). |
 
-## Changes in this checkout
+## Release highlights
 
-These changes apply to builds from this checkout. Published 1.0.3 jars can have the same filename and different contents. Verify GitHub downloads against the `SHA256SUMS` file on the matching [release page](https://github.com/PotenFYR-Studios/AuthCore/releases) before deploying.
+The January 2 update replaces all 15 JARs in **1.0.3**. An earlier download can have the same filename. Use the [loader table](#-which-jar-do-i-need) to select the current Modrinth entry or compare your file with [SHA256SUMS](https://github.com/PotenFYR-Studios/AuthCore/releases/download/v1.0.3/SHA256SUMS). The [server test report](test/verified-1.0.3.csv) lists the exact loader, Java version and hash for each of the 100 combinations.
 
 | Area | What changed |
 |---|---|
+| Session outages | Try [ordered verification routes](#choosing-how-to-check-premium-claims-with-mojang-auth), trace the result with `[Login]` and [customize the disconnect message](#customizing-disconnect-messages). |
+| Returning players | `password-less` remembers eligible logins across restarts. [Offline fingerprints](#offline-fingerprint-login-private-servers-only) are opt-in and can be imitated. |
 | Login | Strict online verification remains the default on online servers. Mixed access requires opt-in. Direct offline servers can accept passwords and verified Java sessions together. |
 | Registration | Optional invitations, registration limits by address, premium name reservation and short aliases. Type `/authcore invite <player>` while the player is in limbo. Approval lasts five minutes and ends on disconnect or successful registration. |
 | Credential changes | Registration and password changes wait for database confirmation. Failed resets preserve the current credential. Admin and panel resets end the session and clear resume credentials. A password change in progress is discarded if its owner disconnects or the credential changes. |
@@ -118,7 +120,7 @@ offline-players = password
 mojang-auth = [session, retry]
 ```
 
-This example verifies premium sessions, then asks both groups to register or log in on every join.
+This **mixed-access example** asks both groups for a password on every join. On an online server it also requires a compatible login hook and `enforce-secure-profile=false`. For verified players only, change `offline-players` to `disable`. The defaults are `auth`, `server` and `[session]`, respectively.
 
 ### Choosing who can join
 
@@ -183,7 +185,7 @@ On an **online server**, setting `offline-players` to `password` or `password-le
 mojang-auth = [session, "http://127.0.0.1:3128", "socks://127.0.0.1:1080", retry, profile]
 ```
 
-After an unavailable service response, AuthCore tries the listed routes in order. `retry` repeats the original route once. A rejected session stops verification. `profile` must come last and only protects registration. The proxy entries require a host and port without credentials, paths or query parameters. Use trusted infrastructure. Proxies can observe connection metadata. Each additional attempt adds latency and Minecraft can time out first. Both routes use the server’s authlib session API and preserve TLS, the original session proof and the client address supplied by Minecraft. They cannot solve a service-wide outage.
+Start with `session` and use at most one each of `retry`, HTTP CONNECT and SOCKS. The list accepts up to five entries, including an optional final `profile`. With `none`, only `profile` may follow. After an unavailable service response, AuthCore tries the listed routes in order. `retry` repeats the original route once. A rejected session stops verification. `profile` must come last and only protects registration. The proxy entries require a host and port without credentials, paths or query parameters. Use trusted infrastructure. Proxies can observe connection metadata. Each additional attempt adds latency and Minecraft can time out first. Both routes use the server’s authlib session API and preserve TLS, the original session proof and the client address supplied by Minecraft. They cannot solve a service-wide outage.
 
 A public profile proves a name exists. It cannot identify the person connecting. **Only a verified session can grant premium access.** Eligible returning players can still use an existing local password if the offline policy and stored UUID allow it. Passwordless premium accounts cannot use this fallback.
 
@@ -191,7 +193,7 @@ On online servers and 26.4.x Minecraft still decides admission. If all checks fa
 
 With `[none]` or `[none, profile]`, `online-players=auth` falls back to `password` for players verified by Minecraft. On offline servers there is no verified group in this configuration. Everyone follows `offline-players`.
 
-The default is `online-players=auth`, `offline-players=server`, `mojang-auth=[session]`. For a proxy, keep the backend restricted to trusted proxies. AuthCore skips direct premium verification behind a proxy.
+For a proxy, keep the backend restricted to trusted proxies. AuthCore skips direct premium verification behind a proxy.
 
 ### Upgrading an existing server
 
@@ -252,8 +254,8 @@ Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for
 | Area | Change |
 |:---|:---|
 | **Lobby help dialog** | On by default. On Minecraft 1.21.6+, unauthenticated players get a help screen with the server's password rules, privacy tips and their time limit. See [Player Sign-In & Privacy](#-player-sign-in--privacy) |
-| **Forge releases** | Three new Forge jars cover 1.20.2 – 1.20.4, 1.20.6 – 1.21.11 and 26.1 – 26.3 |
-| **Premium on offline-mode servers** | Verified premium players skip the lobby and keep their real skin. Real Mojang UUIDs are opt-in |
+| **Forge releases** | The [loader table](#-which-jar-do-i-need) includes the separate Forge 1.16.5 build and experimental 26.4–26.4.1 builds. |
+| **Premium on offline-mode servers** | Eligible verified players can skip the password with `online-players=auth`. Real Mojang UUIDs are opt-in. |
 | **Stricter premium protection** | On offline-mode servers, a premium account without a password can only be joined by its verified owner, even while verification is unavailable |
 | **Stricter proxy sessions** | Malformed login messages and Redis session records never count as a login |
 | **Private logs** | Email addresses are kept out of the security log and mail failure messages |
@@ -267,25 +269,25 @@ Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for
 
 ## 📦 Which Jar Do I Need?
 
-Filter by **both loader and game version** on Modrinth. For example, Forge 1.20.4 needs the 1.20.2–1.20.4 jar, while Fabric 1.20.4 uses the 1.20.2–1.21 jar. Each jar also works as a Velocity or BungeeCord proxy plugin.
+Each filename links to its **Modrinth 1.0.3 version page**. You can also [filter all releases](https://modrinth.com/mod/authcore/versions) by loader and game version. For example, Forge 1.20.4 needs the 1.20.2–1.20.4 jar, while Fabric 1.20.4 uses the 1.20.2–1.21 jar. Each jar also works as a Velocity or BungeeCord proxy plugin.
 
-| Jar Artifact | Minecraft Versions | Loader | Target Java | Era & Architecture |
+| Modrinth download | Minecraft versions | Loader | Java | Notes |
 |:---|:---|:---:|:---:|:---|
-| `authcore-1.16-1.18-fabric-<v>.jar` | **1.16.0 – 1.18.2** | Fabric | 17 | Intermediary mappings era |
-| `authcore-1.16.5-forge-<v>.jar` | **1.16.5** | Forge | 17 | Experimental, use Forge 36.2.42 and the JVM flags below |
-| `authcore-1.16-1.18-forge-<v>.jar` | **1.17.1 – 1.18.2** | Forge | 17 | Use Forge 37.1.1 on 1.17.1 |
-| `authcore-1.19-1.20-fabric-<v>.jar` | **1.19.0 – 1.20.1** | Fabric | 17 | Intermediary mappings era |
-| `authcore-1.19-1.20-forge-<v>.jar` | **1.19 – 1.20.1** | Forge | 17 | Use Forge 41.1.0 on 1.19 |
-| `authcore-1.20.2-1.20.4-forge-<v>.jar` | **1.20.2 – 1.20.4** | Forge | 17 | Last SRG-named Forge line |
-| `authcore-1.20.2-1.21-fabric-<v>.jar` | **1.20.2 – 1.21.11** | Fabric | 21 | Intermediary mappings era |
-| `authcore-1.20.6-1.21-forge-<v>.jar` | **1.20.6 – 1.21.11** | Forge | 21 | Forge has no 1.20.5 or 1.21.2 build. |
-| `authcore-1.20.2-1.21-neoforge-<v>.jar` | **1.20.2 – 1.21.11** | NeoForge | 21 | Mojang names at runtime |
-| `authcore-26.1-26.3-fabric-<v>.jar` | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
-| `authcore-26.1-26.3-forge-<v>.jar` | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
-| `authcore-26.1-26.3-neoforge-<v>.jar` | **26.1 – 26.3** | NeoForge | 25 | Official Mojang names |
-| `authcore-26.4.1-fabric-<v>.jar` | **26.4 and 26.4.1** | Fabric | 25 | Experimental |
-| `authcore-26.4.1-forge-<v>.jar` | **26.4 and 26.4.1** | Forge | 25 | Experimental |
-| `authcore-26.4.1-neoforge-<v>.jar` | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
+| [`authcore-1.16-1.18-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/FvrDb6B3) | **1.16 – 1.18.2** | Fabric | 17 | Intermediary mappings era |
+| [`authcore-1.16.5-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/KOzjk4dJ) | **1.16.5** | Forge | 17 | Experimental, use Forge 36.2.42 and the JVM flags below |
+| [`authcore-1.16-1.18-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/CpY5z5qf) | **1.17.1 – 1.18.2** | Forge | 17 | Use Forge 37.1.1 on 1.17.1 |
+| [`authcore-1.19-1.20-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/b52Y9nnE) | **1.19 – 1.20.1** | Fabric | 17 | Intermediary mappings era |
+| [`authcore-1.19-1.20-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/XhbHQppN) | **1.19 – 1.20.1** | Forge | 17 | Use Forge 41.1.0 on 1.19 |
+| [`authcore-1.20.2-1.20.4-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/ZERu3x0C) | **1.20.2 – 1.20.4** | Forge | 17 | Last SRG-named Forge line |
+| [`authcore-1.20.2-1.21-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/BjyD7NGx) | **1.20.2 – 1.21.11** | Fabric | 21 | Intermediary mappings era |
+| [`authcore-1.20.6-1.21-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/kTJ84E23) | **1.20.6 – 1.21.11** | Forge | 21 | Forge has no 1.20.5 or 1.21.2 build. |
+| [`authcore-1.20.2-1.21-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/5AUVAVXO) | **1.20.2 – 1.21.11** | NeoForge | 21 | Mojang names at runtime |
+| [`authcore-26.1-26.3-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/a9cL36T1) | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
+| [`authcore-26.1-26.3-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/QFoHneYl) | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
+| [`authcore-26.1-26.3-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/doXZ6dYJ) | **26.1 – 26.3** | NeoForge | 25 | Official Mojang names |
+| [`authcore-26.4.1-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/y9jNR5K5) | **26.4 and 26.4.1** | Fabric | 25 | Experimental |
+| [`authcore-26.4.1-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/soQWryVU) | **26.4 and 26.4.1** | Forge | 25 | Experimental |
+| [`authcore-26.4.1-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/6Le7HV8f) | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
 
 > [!NOTE]
 > **Fabric 1.16.4** was tested with Fabric API `0.42.0+1.16`. Use this build on 1.16.4. With `0.29.3+1.16`, Fabric API’s login networking registry kept disconnected players in memory after repeated joins.
@@ -303,7 +305,7 @@ java -Dlog4j2.formatMsgNoLookups=true --add-exports=java.base/sun.security.util=
 Use these flags only on this server. They grant every classpath mod access to Java internals. Test a private copy of your modpack and back up your world and accounts before deploying. Both `online-mode` settings are supported. The online test checks the session challenge and stops before account verification.
 
 > [!WARNING]
-> **Minecraft 26.4 and 26.4.1** share the experimental Java 25 jars in this checkout. The filename retains the `26.4.1` build target. For 26.4, check the jar metadata before deploying. Earlier 1.0.3 downloads only accept 26.4.1.
+> **Minecraft 26.4 and 26.4.1** share the experimental Java 25 JARs in this release. The filename retains the `26.4.1` build target. For 26.4, check the jar metadata before deploying. Earlier 1.0.3 downloads only accept 26.4.1.
 
 > [!TIP]
 > **Why range jars?** Minecraft 26.0+ ships completely **unobfuscated code** and Fabric intermediary is deprecated for 26.x onwards (see [Fabric announcement](https://fabricmc.net/2025/10/31/obfuscation)). The Docker harness lists each supported release. Loader availability alone does not verify AuthCore runtime compatibility.
@@ -342,14 +344,15 @@ flowchart TD
         DetectProxy --> Intercept["ClientGuard Inspection\nPacket Floods · Ghost Anomaly · Look Variance"]
         Intercept --> RateLimit{"Exceeds Rate Limits\nor Denied IP CIDR?"}
         RateLimit -->|Yes| KickDrop["Drop Connection / Honeypot Alert"]
-        RateLimit -->|No| Limbo["Anchor Player in Limbo\nInert Inventory · Zero Drift · Throttled Teleport"]
+        RateLimit -->|No| Verify["Check the session according to mojang-auth"]
+        Verify --> Policy{"Apply online-players or offline-players"}
+        Policy -->|Denied| Reject["Disconnect with the configured reason"]
+        Policy -->|Allowed| Eligibility{"Eligible for automatic sign-in?"}
     end
 
     subgraph AuthEval["2. Authentication & Verification"]
-        Limbo --> CheckMode{"Server / Account Mode"}
-        CheckMode -->|Premium Auto-Login| MojangCheck["Minecraft session verification"]
-        MojangCheck -->|Verified| PassAuth["Bypass Password Auth"]
-        CheckMode -->|Offline / Cracked| PromptAuth["Display Dynamic Title / Action Bar\nPrompt /register or /login"]
+        Eligibility -->|Verified auth or eligible returning account| PassAuth["Grant account access"]
+        Eligibility -->|Password or challenge required| PromptAuth["Restrict actions in the lobby and request credentials"]
         PromptAuth --> CaptchaCheck{"Risk Score Triggered?"}
         CaptchaCheck -->|High Risk| TaskCaptcha["Enforce Action Captcha\n(Sneak / Jump / Head Turn)"]
         CaptchaCheck -->|Normal| CredentialCheck["Verify Hash (Argon2id/BCrypt/SCRAM)\nOr TOTP 2FA / Email OTP"]
@@ -358,7 +361,7 @@ flowchart TD
 
     subgraph SessionBind["3. Session Binding & In-Game Release"]
         CredentialCheck -->|Success| PassAuth
-        PassAuth --> SessionIssue["Link eligible account and publish optional Redis SSO"]
+        PassAuth --> SessionIssue["Save eligible password links and publish SSO only with verified proof"]
         SessionIssue --> RestoreState["Restore Player Position, Inventory & Capabilities"]
         RestoreState --> InGame([Full Game Access Granted])
     end
@@ -436,13 +439,13 @@ AuthCore stores separate configuration files in `config/authcore/`. Keep the dir
 | Configuration File | Domain Scope | Primary Settings |
 |:---|:---|:---|
 | `settings.conf` | Root Settings | `language`, `debug-mode`, `logging`, `cache-max-users`, schema `version` |
-| `session.conf` | Session & Security | Session TTLs, account locking, SSO, web panel, SMTP email, ClientGuard |
+| `session.conf` | Session & Security | [Login rules](#login-modes-and-account-migration), `timeout-ms`, account locking, SSO, web panel, SMTP, ClientGuard |
 | `lobby.conf` | Limbo Lobby & Captcha | Limbo restrictions, timeouts, action captcha tuning, anti-vibration intervals |
 | `password-rules.conf` | Password Rules | Minimum length, required character classes, hashing algorithm (Argon2id/BCrypt) |
 | `commands.conf` | Command Permissions | Command LuckPerms permission nodes, aliases, and OP level overrides |
 | `database.conf` | Database Storage | SQLite, MySQL, PostgreSQL, and Redis connection strings & pool sizing |
 | `ip-rules.conf` | CIDR IP Rules | One `allow`/`deny` rule per line - exact IPv4/IPv6 addresses or CIDR ranges (first match wins) |
-| `messages-<lang>.conf` | Localization | UI messages, titles, action bars, chat text (English is built in) |
+| `messages.conf` or `messages-<lang>.conf` | Localization | [Login denials](#customizing-disconnect-messages), titles, action bars and chat text |
 
 ### Example Configuration Snippet
 
@@ -516,7 +519,7 @@ All features in AuthCore are **modular and optional**. Zero setup is required fo
 
 | Feature | Configuration Block | Rationale & Protection | Quick Setup Command / Key |
 |:---|:---|:---|:---|
-| **Human Action Captcha** | `lobby.captcha` | Eliminates 99% of login bots by assigning physical tasks (sneak/jump/look) to suspicious joins | `lobby { captcha { enabled = true } }` |
+| **Human Action Captcha** | `lobby.captcha` | Challenges suspicious joins with movement tasks such as sneaking, jumping or looking around | `lobby { captcha { enabled = true } }` |
 | **2FA / MFA (TOTP & Email)** | `session.authentication` | Shields high-value staff and player accounts from stolen/leaked passwords | `session { authentication { allow-totp-support = true } }` |
 | **Account Lock & Brute-Force** | `session.account-lock` | Halts dictionary attacks by temporarily locking accounts after repeated bad passwords | `session { account-lock { enabled = true } }` |
 | **Linked sign-in** | `session.online-players` | Remember a verified profile after password login | `session { online-players = password-less }` |
@@ -528,7 +531,7 @@ All features in AuthCore are **modular and optional**. Zero setup is required fo
 | **Network-Wide SSO** | `session.sso` + Redis | Requires fresh identity verification and matching account, IP and password hash | `database { redis { enabled = true } }` + `session { sso { enabled = true } }` |
 | **Web Administration Panel** | `session.web-panel` | Secure token-authenticated browser interface and REST API for remote management | `session { web-panel { enabled = true; token = "..." } }` |
 | **Honeypot Scanner Trap** | `session.honeypot` | Listens on a dummy port, automatically trapping and blocking malicious network scanners | `session { honeypot { enabled = true; port = 25599 } }` |
-| **Hybrid Auto-Login** | `session` | Automatically logs in verified Mojang accounts while allowing cracked clients | `session { online-players = auth, offline-players = password, mojang-auth = [session] }` |
+| **Hybrid Auto-Login** | `session` | Allow eligible verified accounts to sign in automatically and require local passwords for unverified players | `session { online-players = auth, offline-players = password, mojang-auth = [session] }` |
 | **Premium Skins (offline servers)** | `session.authentication` | Verified premium players get their real Mojang skin on offline-mode servers; the offline UUID and all player data stay untouched | `session { authentication { premium-skins = true } }` |
 | **Premium Real UUID (offline servers)** | `session.authentication` | Opt-in: verified premium players join with their real Mojang UUID. Vanilla player data is moved once with `.authcore-bak` backups; data other mods store per UUID is not migrated - read the changelog notes first | `session { authentication { premium-real-uuid = false } }` |
 | **Proxy Forwarding** | `session.proxy-support` | Unpacks the real client IP from BungeeCord / Velocity-legacy forwarding payloads, with trusted-source validation | `session { proxy-support { enabled = true; protocol = "auto"; trusted-proxies = ["10.0.0.5"] } }` |
@@ -647,7 +650,7 @@ Gradle toolchains auto-provision **JDK 17, 21, and 25** (one per version group),
 
 ### Experimental: Minecraft 26.4.1
 
-These Java 25 jars target 26.4.1 and also accept 26.4. CI checks both versions in offline, strict online and online hybrid modes before publication. Test your modpack on a disposable server before upgrading.
+These Java 25 jars target 26.4.1 and also accept 26.4. The [January 2 release checks](#-security-testing) used local offline servers. Test your modpack on a disposable server before upgrading.
 
 ```bash
 ./gradlew --configure-on-demand :26.4.1-fabric:collectJar :26.4.1-forge:collectJar :26.4.1-neoforge:collectJar
@@ -673,7 +676,7 @@ Set `debug-mode=true` in `config/authcore/settings.conf`, restart, reproduce the
 
 After testing, turn debug mode off and restart. Share only the relevant lines and remove player names, addresses and other identifying details.
 
-The January 1 Fabric, Forge and NeoForge builds also trace elapsed milliseconds from the first login packet, account lookup time, session eligibility and account state. Follow one player through the log. For example, a new offline player can reach the lobby like this.
+A new offline player who needs to register can produce the following trace.
 
 ```text
 [Login] Alex | +42 ms | checking server admission, including bans and whitelist
@@ -681,10 +684,11 @@ The January 1 Fabric, Forge and NeoForge builds also trace elapsed milliseconds 
 [Login] Alex | entered play | online-mode=false, checking client and maintenance policy
 [Login] Alex | account lookup in 2 ms | new player
 [Login] Alex | identity | verified Java session=false, Bedrock=false, proxy support=false
-[Login] Alex | reconnect accepted | offline fingerprint matched (unverified)
 [Login] Alex | entering restricted lobby | registration required
 [Login] Alex | account state | SIGNED_OUT -> LIMBO
 ```
+
+On a separate returning connection, `offline fingerprint matched (unverified)` means the stored fingerprint matched. It does not confirm Minecraft account ownership. During an outage, look for `Session unavailable | attempting fallback` and `Session fallback` to see which route ran and whether it received a response.
 
 If the trace ends at server configuration, check the loader's network messages before troubleshooting passwords. In `LIMBO`, look for registration, password or second-factor checks. `AUTHENTICATED` confirms that AuthCore granted access. A return to `SIGNED_OUT` ends the session.
 
@@ -694,7 +698,9 @@ NeoForge 26.4.1.7-beta and 26.4.1.9-beta can disconnect vanilla clients during c
 
 ## 🧪 Security Testing
 
-The [test harness](test/README.md) runs 385 logic and security assertions and 86 migration and localization assertions with `--migration`. It also checks dispatcher bindings, session state, credential privacy and permission mapping. The in-server simulation runs 21 checks. Isolated 26.4 servers on Fabric, Forge and NeoForge passed all 21 checks with both `online-mode` settings. These checks use synthetic server state and do not cover live client sign-in.
+The January 2 release passed **428 security and logic checks** and **175 migration and localization checks** on 26.3 Fabric. The [test harness](test/README.md) also covers credential privacy, session state and permission mapping.
+
+All [100 local server combinations](test/verified-1.0.3.csv) passed 21 simulation checks each, registration, three matching fingerprint returns, password challenges after changing settings or brand, post-disconnect memory checks and clean shutdown. These tests used synthetic offline clients. They did not test live Microsoft sign-in or long-term memory stability.
 
 ```bash
 # Select a JDK for the target. These examples use Java 25.
@@ -703,8 +709,8 @@ bash test/run-security-tests.sh 26.4.1-fabric --migration
 bash test/run-security-tests.sh 26.4.1-forge --migration
 bash test/run-security-tests.sh 26.4.1-neoforge --migration
 
-# Build the 11 range jars and three dedicated 26.4.1 jars.
-./gradlew collectJars
+# Build all 15 JARs, including the dedicated Forge 1.16.5 build.
+./gradlew buildAll
 ```
 
 Audited components include:
@@ -795,7 +801,7 @@ No. AuthCore operates 100% server-side. Players connect using vanilla Minecraft 
 
 ## 🗺️ Roadmap
 
-- [x] **Universal Multi-Loader Support**: One codebase targeting Fabric, Forge, and NeoForge across 1.16.0 → 26.3.
+- [x] **Universal Multi-Loader Support**: One codebase targeting Fabric, Forge, and NeoForge across 1.16 → 26.4.1.
 - [x] **7-Layer Defense-in-Depth**: Behavioral profiling, packet state machines, look-pattern analysis, and honeypots.
 - [x] **Multi-Factor Authentication**: TOTP authenticator apps, backup recovery codes, and one-time SMTP email verification.
 - [x] **Anti-Abuse Engine**: Brute-force lockouts, dynamic action captchas, CIDR IP filters, and shadow-bans.
