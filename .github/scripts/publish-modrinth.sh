@@ -82,7 +82,16 @@ if [ "${#JARS[@]}" -ne 15 ]; then
   exit 1
 fi
 
-echo "Fetching existing Modrinth versions for $PROJECT..."
+echo "Resolving Modrinth project $PROJECT..."
+PROJECT_FILE="$WORK_DIR/project.json"
+curl -fsS -H "User-Agent: $USER_AGENT" "$API/project/$PROJECT" > "$PROJECT_FILE"
+PROJECT_ID="$(jq -r '.id // empty' "$PROJECT_FILE")"
+if [ -z "$PROJECT_ID" ]; then
+  echo "Could not resolve Modrinth project id for $PROJECT" >&2
+  exit 1
+fi
+
+echo "Fetching existing Modrinth versions for $PROJECT ($PROJECT_ID)..."
 EXISTING_FILE="$WORK_DIR/existing.json"
 curl -fsS -H "User-Agent: $USER_AGENT" "$API/project/$PROJECT/version" > "$EXISTING_FILE"
 
@@ -117,7 +126,7 @@ ${FULL_CHANGELOG_LINK}"
   fi
 
   DATA="$(jq -cn \
-    --arg project_id "$PROJECT" \
+    --arg project_id "$PROJECT_ID" \
     --arg name "AuthCore ${VER} | ${LABEL}" \
     --arg version_number "$VER" \
     --arg changelog "$CHANGELOG" \
