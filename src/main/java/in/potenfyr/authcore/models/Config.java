@@ -1118,7 +1118,7 @@ public class Config {
         """
                 Forwarding protocol your proxy is configured with:
                 • "auto"       - detect BungeeCord / Velocity-legacy payloads
-                  (ip\\0uuid\\0properties) in the handshake address - default
+                  (host\\0ip\\0uuid) in the handshake address - default
                 • "bungeecord" - same legacy payload, for proxies where auto-detection is
                   undesirable
                 • "velocity"   - the proxy runs Velocity MODERN forwarding. The handshake then

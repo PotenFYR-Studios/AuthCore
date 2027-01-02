@@ -232,6 +232,12 @@ public final class WebPanel {
     return sb.toString();
   }
 
+  /** Applies reloaded settings: a rotated token must stop working at once. */
+  public static synchronized void restart() {
+    stop();
+    start();
+  }
+
   /** Stops the panel (used on reload). */
   public static synchronized void stop() {
     if (server != null) {
@@ -572,8 +578,7 @@ public final class WebPanel {
       onServerThread(
           () -> {
             HoconConf.initialize();
-            stop();
-            start();
+            restart();
           });
       return ok("Configuration reload scheduled");
     }
@@ -648,9 +653,10 @@ public final class WebPanel {
             () -> {
               if (User.users.get(uuid) != user) return;
               user.kick(AuthCoreServer.messages.promptUserDataDeleted, "Web Panel");
-              user.delete("Deleted from the web panel", true);
+              SecurityLog.log("WEB_DELETE", user.username
+                  + (user.delete("Deleted from the web panel", true)
+                      ? " deleted from the web panel" : " could not be deleted, the database refused"));
             });
-        SecurityLog.log("WEB_DELETE", user.username + " deleted from the web panel");
         return ok("Deleted " + user.username);
       }
       case "set-password" -> {
@@ -1183,9 +1189,9 @@ public final class WebPanel {
           return '<tr><td><b style="color:#fff;">' + esc(p.username) + '</b>' + locked + '</td><td>' + mode + '</td><td>' + status + '</td>' +
             '<td>' + risk + '</td><td class="muted">' + esc(p.ip || '-') + '</td><td class="muted">' + esc(p.country || '-') + '</td>' +
             '<td class="row-actions">' +
-            (p.online ? '<button class="btn-outline" onclick="act(\'' + p.uuid + '\',\'kick\')">Kick</button><button class="btn-outline" onclick="act(\'' + p.uuid + '\',\'logout\')">Logout</button>' : '') +
-            (p.locked ? '<button class="btn-outline" style="border-color:var(--green);color:var(--green);" onclick="act(\'' + p.uuid + '\',\'unlock\')">Unlock</button>' : '') +
-            '<button class="danger" onclick="act(\'' + p.uuid + '\',\'delete\')">Delete</button>' +
+            (p.online ? '<button class="btn-outline" onclick="act(\\'' + p.uuid + '\\',\\'kick\\')">Kick</button><button class="btn-outline" onclick="act(\\'' + p.uuid + '\\',\\'logout\\')">Logout</button>' : '') +
+            (p.locked ? '<button class="btn-outline" style="border-color:var(--green);color:var(--green);" onclick="act(\\'' + p.uuid + '\\',\\'unlock\\')">Unlock</button>' : '') +
+            '<button class="danger" onclick="act(\\'' + p.uuid + '\\',\\'delete\\')">Delete</button>' +
             '</td></tr>';
         }).join('');
       }

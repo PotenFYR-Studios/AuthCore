@@ -12,6 +12,42 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
+### January 2, 2027 · Security and reliability audit
+
+The 1.0.3 JARs were replaced with this build. If you downloaded 1.0.3 before January 3, 2027, download it again and compare it with `SHA256SUMS` on the release page. Update the backend and the proxy JAR together: the plugin message format on `bungeecord:main` changed.
+
+**Security**
+
+- Offline players: a second login under the same name from another address can no longer disconnect a player who is logged in (with `block-duplicate-session`).
+- Legacy IP forwarding now reads the address field of the payload. It read the hostname field, so address rules did not see the player's real IP.
+- The Velocity plugin now receives its events. Its login gate and session cleanup did not run before. Both proxies clear a player's login state on disconnect.
+- Both proxy plugins apply a login to the player whose connection reported it. Players stayed locked out when the proxy and the backend used different UUIDs for them.
+- The BungeeCord plugin reads AuthCore messages on the shared BungeeCord channel too.
+- Limbo: block the 1.21.11+ spear attack, starting to dig, and chat starting with `/` on 1.19+.
+- `/deop` on a player in limbo is no longer undone when the player logs in.
+- Imported password hashes are checked with their own stored parameters and upgraded after login.
+- IPv6 clients are rate-limited per /64 network.
+- The new-country block also applies when the GeoIP answer arrives after the join. A failed login no longer makes an address, country or device a known one.
+- Players can be marked as in combat on Forge and NeoForge too, and attackers count as well as victims.
+
+**Data safety**
+
+- A wrong value or syntax error in one config file no longer resets or overwrites the others. A failed reload keeps the running settings.
+- Settings in `password-rules.conf` are now applied. They were ignored.
+- `allow-totp-support` now turns on two-factor login. The guides used this name, but only the generated `allow-t-o-t-p-support` worked, so 2FA stayed off without a message.
+- Failed account writes are retried. Deleting an account reports an error when the database refuses it.
+- Servers that share a database pick up password, 2FA and deletion changes from each other when a player joins.
+- PostgreSQL: missing columns are added on upgrade. The tables are created when the database comes up after the server.
+- Limbo platforms are removed at server stop and never replace signs or banners. A limbo snapshot that cannot be restored is kept as `.bad`.
+- AuthMe import reads current AuthMe databases and keeps the spelling of names. It reports accounts whose two-factor secret could not be imported.
+
+**Fixes**
+
+- The web panel's action buttons work again, and `/authcore reload` restarts the panel.
+- Email: correct line endings, and a refused command stops at once.
+- Redis: reconnect after an outage without slowing joins. Session keys expire three minutes after a crash.
+- `/authcore whois` accepts a UUID, and the user export covers every account.
+
 ### January 2, 2027 · Login settings, session outages and compatibility
 
 **Upgrading** — Replace the existing JAR for your loader and Minecraft version. Back up your database and configuration before restarting. AuthCore migrates existing login rules. Review the session block in `config/authcore/session.conf` after the first start.

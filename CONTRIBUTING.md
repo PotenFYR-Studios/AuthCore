@@ -6,7 +6,7 @@ Thanks for helping improve AuthCore! This guide covers what you need to know to 
 
 - **Bugs**: open a GitHub Issue using the **Bug Report** form (it asks for your AuthCore version, loader, Minecraft/Java versions, and reproduction steps). Search existing issues first.
 - **Features**: open a GitHub Issue using the **Feature Request** form and describe the problem you are solving, not just the solution.
-- **Documentation**: use the **Documentation** form for typos, unclear passages, or missing pages at [https:/docs.potenfyr.in/AuthCore](https:/docs.potenfyr.in/AuthCore).
+- **Documentation**: use the **Documentation** form for typos, unclear passages, or missing pages at [docs.potenfyr.in/repo/authcore](https://docs.potenfyr.in/repo/authcore/).
 - **Questions**: the **Question** form or the community Discord works best.
 - **Security vulnerabilities**: **never** in public issues - see [SECURITY.md](SECURITY.md) for the private reporting channels.
 
@@ -60,12 +60,12 @@ There is no separate formatting/lint gate in CI - format Java consistently with 
 
 1. One logical change per PR (refactors separate from fixes).
 2. All CI checks green (build matrix, security tests, host tests).
-3. Player-facing behavior or config changes come with matching updates in the documentation hub (PotenFYR-Studios/docs) and, if needed, the bundled `messages-*.conf` locale keys.
+3. Player-facing behavior or config changes come with matching updates in `docs/docs.json` and, if needed, the bundled `messages-*.conf` locale keys.
 4. Follow the PR template so reviewers can reproduce your testing.
 
 ## Documentation contributions
 
-The documentation lives in the unified PotenFYR documentation hub at [docs.potenfyr.in/repo/authcore](https://docs.potenfyr.in/repo/authcore) (repository: PotenFYR-Studios/docs). Documentation fixes go there; this repository only carries the README and the changelog.
+The documentation pages come from [`docs/docs.json`](docs/docs.json) in this repository. The documentation hub (repository: PotenFYR-Studios/docs) reads that file and shows it at [docs.potenfyr.in/repo/authcore](https://docs.potenfyr.in/repo/authcore/). Fix pages here. Write plain text in the fields, because Markdown is not rendered. Extra `.md` files in `docs/` become public pages.
 
 ## License
 

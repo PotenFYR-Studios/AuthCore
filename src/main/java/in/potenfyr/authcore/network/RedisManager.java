@@ -18,13 +18,20 @@ import redis.clients.jedis.JedisPoolConfig;
 public final class RedisManager {
 
   private static final String SESSION_PREFIX = "authcore:session:";
-  private static final long SESSION_TTL_MS = 30 * 60 * 1000L;
+
+  /** Short on purpose: after a crash nobody removes the key. {@link #refreshSessions} renews it. */
+  private static final int SESSION_TTL_SEC = 180;
+
+  /** How long calls are skipped after a connection failure, so an outage cannot stall every join. */
+  private static final long RETRY_MS = 10_000L;
 
   /** Unique id of this server instance (used to distinguish own sessions in a network). */
   public static final String SERVER_ID =
       UUID.randomUUID().toString().substring(0, 8);
 
   private static volatile JedisPool pool;
+  private static volatile long retryAtMs;
+  private static boolean connectFailureLogged;
 
   private RedisManager() {}
 
@@ -34,52 +41,69 @@ public final class RedisManager {
   }
 
   /** Connects the shared Jedis pool (lazy; called on first use). */
-  private static synchronized void ensureConnected() {
-    if (pool != null || AuthCoreServer.config == null) return;
+  private static void ensureConnected() {
+    if (pool != null || AuthCoreServer.config == null || !AuthCoreServer.config.database.redis.enabled
+        || System.currentTimeMillis() < retryAtMs) return;
+    connect();
+  }
 
+  private static synchronized void connect() {
+    if (pool != null || System.currentTimeMillis() < retryAtMs) return;
     var cfg = AuthCoreServer.config.database.redis;
-    if (!cfg.enabled) return;
-
+    JedisPool created = null;
     try {
       JedisPoolConfig poolConfig = new JedisPoolConfig();
       poolConfig.setMaxTotal(8);
       poolConfig.setMaxIdle(4);
+      // Without a limit an exhausted pool blocks its callers (the server thread) forever.
+      poolConfig.setMaxWait(java.time.Duration.ofSeconds(2));
 
-      if (cfg.password != null && !cfg.password.isEmpty())
-        pool = new JedisPool(poolConfig, cfg.host, cfg.port, 2000, cfg.password, cfg.database);
-      else pool = new JedisPool(poolConfig, cfg.host, cfg.port, 2000, null, cfg.database);
+      String password = cfg.password == null || cfg.password.isEmpty() ? null : cfg.password;
+      created = new JedisPool(poolConfig, cfg.host, cfg.port, 2000, password, cfg.database);
 
       // Validate the connection
-      try (Jedis jedis = pool.getResource()) {
+      try (Jedis jedis = created.getResource()) {
         jedis.ping();
       }
+      pool = created;
+      connectFailureLogged = false;
       AuthCoreServer.LOGGER.info(true, "Redis connected at {}:{}", cfg.host, cfg.port);
     } catch (Throwable err) {
       // Throwable (not Exception): on runtimes without slf4j (Fabric 1.16.5/1.17.1) Jedis'
       // logger linkage can throw NoClassDefFoundError - Redis is optional and must never take
       // the whole mod (or server startup) down with it.
-      pool = null;
+      retryAtMs = System.currentTimeMillis() + RETRY_MS;
+      if (created != null) created.close();
+      if (connectFailureLogged) return;
+      connectFailureLogged = true;
       AuthCoreServer.LOGGER.error(
           false,
           "["
               + in.potenfyr.authcore.util.ErrorCodes.code(
                   in.potenfyr.authcore.util.ErrorCodes.Module.REDIS, in.potenfyr.authcore.util.ErrorCodes.Kind.CONNECTION, 1)
-              + "] Redis connection failed - session sync disabled:",
+              + "] Redis connection failed - session sync is off until it is reachable:",
           err);
+    }
+  }
+
+  /** Runs one Redis command, or returns the fallback when Redis is off, unreachable or failing. */
+  private static <T> T call(String what, T fallback, java.util.function.Function<Jedis, T> command) {
+    ensureConnected();
+    if (!isEnabled() || System.currentTimeMillis() < retryAtMs) return fallback;
+    try (Jedis jedis = pool.getResource()) {
+      return command.apply(jedis);
+    } catch (RuntimeException err) {
+      if (err instanceof redis.clients.jedis.exceptions.JedisConnectionException)
+        retryAtMs = System.currentTimeMillis() + RETRY_MS;
+      AuthCoreServer.LOGGER.debug(null, "Redis " + what + " failed:", err);
+      return fallback;
     }
   }
 
   /** Publishes the player's active session (called on successful login). */
   public static void publishSession(UUID uuid, String username) {
-    if (!isEnabled()) return;
-    try (Jedis jedis = pool.getResource()) {
-      jedis.setex(
-          SESSION_PREFIX + uuid,
-          (int) (SESSION_TTL_MS / 1000),
-          SERVER_ID + ":" + username);
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Redis publishSession failed:", err);
-    }
+    call("publishSession", null, jedis ->
+        jedis.setex(SESSION_PREFIX + uuid, SESSION_TTL_SEC, SERVER_ID + ":" + username));
   }
 
   /**
@@ -88,25 +112,34 @@ public final class RedisManager {
    * @return {@code true} if another server in the network has the session
    */
   public static boolean hasRemoteSession(UUID uuid) {
-    ensureConnected();
-    if (!isEnabled()) return false;
-
-    try (Jedis jedis = pool.getResource()) {
-      String value = jedis.get(SESSION_PREFIX + uuid);
-      return value != null && !value.startsWith(SERVER_ID);
-    } catch (Exception err) {
-      return false;
-    }
+    String value = call("hasRemoteSession", null, jedis -> jedis.get(SESSION_PREFIX + uuid));
+    return value != null && !value.startsWith(SERVER_ID);
   }
 
   /** Removes the player's session key (called on logout). */
   public static void removeSession(UUID uuid) {
-    if (!isEnabled()) return;
-    try (Jedis jedis = pool.getResource()) {
-      jedis.del(SESSION_PREFIX + uuid);
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Redis removeSession failed:", err);
-    }
+    call("removeSession", null, jedis -> jedis.del(SESSION_PREFIX + uuid));
+  }
+
+  // Another server may already own the key after a transfer, so check and act in one step.
+  private static final String IF_OWNED =
+      "if string.sub(redis.call('get', KEYS[1]) or '', 1, #ARGV[1]) == ARGV[1] then return ";
+
+  /** Removes the session key when a player leaves, unless another server already took it over. */
+  public static void releaseSession(UUID uuid) {
+    call("releaseSession", null, jedis -> jedis.eval(
+        IF_OWNED + "redis.call('del', KEYS[1]) end return 0", 1, SESSION_PREFIX + uuid, SERVER_ID));
+  }
+
+  /** Keeps the keys of players who are still online from expiring. */
+  public static void refreshSessions(java.util.List<UUID> online) {
+    if (online.isEmpty()) return;
+    call("refreshSessions", null, jedis -> {
+      for (UUID uuid : online)
+        jedis.eval(IF_OWNED + "redis.call('expire', KEYS[1], ARGV[2]) end return 0", 1,
+            SESSION_PREFIX + uuid, SERVER_ID, String.valueOf(SESSION_TTL_SEC));
+      return null;
+    });
   }
 
   // ------------------------------------------------------------------
@@ -116,49 +149,27 @@ public final class RedisManager {
 
   /** Publishes the server-side SSO binding after a successful login. */
   public static void publishSso(UUID uuid, String token, int ttlMin) {
-    ensureConnected();
-    if (!isEnabled() || uuid == null || token == null) return;
-    try (Jedis jedis = pool.getResource()) {
-      jedis.setex(SSO_PREFIX + uuid, Math.max(1, ttlMin * 60), token);
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Redis publishSso failed:", err);
-    }
+    if (uuid == null || token == null) return;
+    call("publishSso", null, jedis -> jedis.setex(SSO_PREFIX + uuid, Math.max(1, ttlMin * 60), token));
   }
 
   /** Verifies a server-side SSO binding against the network value (constant-time). */
   public static boolean verifySso(UUID uuid, String token) {
-    ensureConnected();
-    if (!isEnabled() || uuid == null || token == null) return false;
-    try (Jedis jedis = pool.getResource()) {
-      String stored = jedis.get(SSO_PREFIX + uuid);
-      if (stored == null || stored.length() != token.length()) return false;
-      int diff = 0;
-      for (int i = 0; i < stored.length(); i++) diff |= stored.charAt(i) ^ token.charAt(i);
-      return diff == 0;
-    } catch (Exception err) {
-      return false;
-    }
+    if (uuid == null || token == null) return false;
+    String stored = call("verifySso", null, jedis -> jedis.get(SSO_PREFIX + uuid));
+    return stored != null && java.security.MessageDigest.isEqual(
+        stored.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+        token.getBytes(java.nio.charset.StandardCharsets.UTF_8));
   }
 
   /** Removes the SSO ticket (logout / session transfer). */
   public static void removeSso(UUID uuid) {
-    if (!isEnabled() || uuid == null) return;
-    try (Jedis jedis = pool.getResource()) {
-      jedis.del(SSO_PREFIX + uuid);
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Redis removeSso failed:", err);
-    }
+    if (uuid != null) call("removeSso", null, jedis -> jedis.del(SSO_PREFIX + uuid));
   }
 
   /** Reads the distributed config overrides (HOCON snippet) if any. */
   public static String getConfigOverrides() {
-    ensureConnected();
-    if (!isEnabled()) return null;
-    try (Jedis jedis = pool.getResource()) {
-      return jedis.get("authcore:config:overrides");
-    } catch (Exception err) {
-      return null;
-    }
+    return call("getConfigOverrides", null, jedis -> jedis.get("authcore:config:overrides"));
   }
 
   // ------------------------------------------------------------------
@@ -170,42 +181,28 @@ public final class RedisManager {
 
   /** Whether the username is banned network-wide (false when Redis is disabled/unreachable). */
   public static boolean isBannedRemotely(String username) {
-    ensureConnected();
-    if (!isEnabled() || username == null) return false;
-    try (Jedis jedis = pool.getResource()) {
-      return jedis.exists(BAN_PREFIX + username.toLowerCase(java.util.Locale.ROOT));
-    } catch (Exception err) {
-      return false;
-    }
+    return username != null && call("isBanned", false,
+        jedis -> jedis.exists(BAN_PREFIX + username.toLowerCase(java.util.Locale.ROOT)));
   }
 
   /** Bans the username network-wide (ttlMs 0 = permanent). Returns false when Redis is unavailable. */
   public static boolean banRemotely(String username, long ttlMs, String reason) {
-    ensureConnected();
-    if (!isEnabled() || username == null) return false;
+    if (username == null) return false;
     String key = BAN_PREFIX + username.toLowerCase(java.util.Locale.ROOT);
     String value = reason == null || reason.isBlank() ? "banned" : reason;
-    try (Jedis jedis = pool.getResource()) {
+    return call("network ban", false, jedis -> {
       if (ttlMs > 0) jedis.setex(key, Math.max(1L, ttlMs / 1000L), value);
       else jedis.set(key, value);
       return true;
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.warn(false, "Redis network ban failed: {}", String.valueOf(err));
-      return false;
-    }
+    });
   }
 
   /** Removes a network-wide ban. Returns false when Redis is unavailable. */
   public static boolean unbanRemotely(String username) {
-    ensureConnected();
-    if (!isEnabled() || username == null) return false;
-    try (Jedis jedis = pool.getResource()) {
+    return username != null && call("network unban", false, jedis -> {
       jedis.del(BAN_PREFIX + username.toLowerCase(java.util.Locale.ROOT));
       return true;
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.warn(false, "Redis network unban failed: {}", String.valueOf(err));
-      return false;
-    }
+    });
   }
 
   // ------------------------------------------------------------------
@@ -226,51 +223,53 @@ public final class RedisManager {
    * @param detail human-readable detail
    */
   public static void publishEvent(String type, String username, String detail) {
-    ensureConnected();
-    if (!isEnabled()) return;
-    try (Jedis jedis = pool.getResource()) {
-      // Gson-built payload (never string-concatenated): usernames/details are escaped
-      // correctly no matter what characters they contain.
-      com.google.gson.JsonObject evt = new com.google.gson.JsonObject();
-      evt.addProperty("type", type);
-      evt.addProperty("username", username == null ? "" : username);
-      evt.addProperty("detail", detail == null ? "" : detail);
-      evt.addProperty("server", SERVER_ID);
-      evt.addProperty("ts", System.currentTimeMillis());
-      jedis.publish(EVENT_CHANNEL, evt.toString());
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Redis publishEvent failed:", err);
-    }
+    // Gson-built payload (never string-concatenated): usernames/details are escaped
+    // correctly no matter what characters they contain.
+    com.google.gson.JsonObject evt = new com.google.gson.JsonObject();
+    evt.addProperty("type", type);
+    evt.addProperty("username", username == null ? "" : username);
+    evt.addProperty("detail", detail == null ? "" : detail);
+    evt.addProperty("server", SERVER_ID);
+    evt.addProperty("ts", System.currentTimeMillis());
+    call("publishEvent", null, jedis -> jedis.publish(EVENT_CHANNEL, evt.toString()));
   }
 
-  /** Starts the background pub/sub subscriber (daemon thread, one per network). */
+  /** Starts the background pub/sub subscriber (daemon thread). It reconnects after an outage. */
   public static synchronized void startEventSubscriber() {
-    ensureConnected();
-    if (subscriberStarted || !isEnabled()) return;
+    if (subscriberStarted || AuthCoreServer.config == null
+        || !AuthCoreServer.config.database.redis.enabled) return;
     subscriberStarted = true;
 
     Thread thread =
         new Thread(
             () -> {
-              try (Jedis jedis = pool.getResource()) {
-                jedis.subscribe(
-                    new redis.clients.jedis.JedisPubSub() {
-                      @Override
-                      public void onMessage(String channel, String message) {
-                        if (EVENT_CHANNEL.equals(channel)) handleEvent(message);
-                      }
-                    },
-                    EVENT_CHANNEL);
-              } catch (Exception err) {
-                subscriberStarted = false;
-                AuthCoreServer.LOGGER.debug(null, "Redis event subscriber stopped:", err);
+              while (true) {
+                ensureConnected();
+                if (isEnabled()) {
+                  try (Jedis jedis = pool.getResource()) {
+                    jedis.subscribe(
+                        new redis.clients.jedis.JedisPubSub() {
+                          @Override
+                          public void onMessage(String channel, String message) {
+                            if (EVENT_CHANNEL.equals(channel)) handleEvent(message);
+                          }
+                        },
+                        EVENT_CHANNEL);
+                  } catch (Exception err) {
+                    AuthCoreServer.LOGGER.debug(null, "Redis event subscriber stopped:", err);
+                  }
+                }
+                try {
+                  Thread.sleep(5_000L);
+                } catch (InterruptedException stop) {
+                  return;
+                }
               }
             },
             "AuthCore-RedisEvents");
     thread.setDaemon(true);
     thread.setContextClassLoader(RedisManager.class.getClassLoader());
     thread.start();
-    AuthCoreServer.LOGGER.info(true, "Redis security event bus subscribed on '{}'", EVENT_CHANNEL);
   }
 
   /** Handles an incoming cross-server event. */
@@ -347,36 +346,23 @@ public final class RedisManager {
 
   /** Stores a pending Discord link code for the given username (10 minute TTL). */
   public static void storeDiscordLinkCode(String code, String username) {
-    ensureConnected();
-    if (!isEnabled() || code == null) return;
-    try (Jedis jedis = pool.getResource()) {
-      jedis.setex(DISCORD_LINK_PREFIX + code, 600, username);
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Redis storeDiscordLinkCode failed:", err);
-    }
+    if (code != null)
+      call("storeDiscordLinkCode", null, jedis -> jedis.setex(DISCORD_LINK_PREFIX + code, 600, username));
   }
 
   /** Resolves a pending Discord link code to a username (consumed on use). */
   public static String consumeDiscordLinkCode(String code) {
-    ensureConnected();
-    if (!isEnabled() || code == null) return null;
-    try (Jedis jedis = pool.getResource()) {
+    if (code == null) return null;
+    return call("consumeDiscordLinkCode", null, jedis -> {
       String username = jedis.get(DISCORD_LINK_PREFIX + code);
-      if (username != null) jedis.del(DISCORD_LINK_PREFIX + code);
-      return username;
-    } catch (Exception err) {
-      return null;
-    }
+      // Only the caller whose delete removed the key may use the code.
+      return username != null && jedis.del(DISCORD_LINK_PREFIX + code) > 0 ? username : null;
+    });
   }
 
   /** Publishes the Discord ↔ Minecraft mapping for bots to read. */
   public static void publishDiscordLink(String discordId, String username) {
-    ensureConnected();
-    if (!isEnabled() || discordId == null) return;
-    try (Jedis jedis = pool.getResource()) {
-      jedis.setex(DISCORD_PREFIX + discordId, 30L * 24 * 3600, username);
-    } catch (Exception err) {
-      AuthCoreServer.LOGGER.debug(null, "Redis publishDiscordLink failed:", err);
-    }
+    if (discordId != null)
+      call("publishDiscordLink", null, jedis -> jedis.setex(DISCORD_PREFIX + discordId, 30L * 24 * 3600, username));
   }
 }

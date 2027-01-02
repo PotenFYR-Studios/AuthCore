@@ -67,19 +67,25 @@ public final class EmailSender {
       if (cfg.useSsl) {
         // Implicit TLS (e.g. port 465)
         socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
-        socket.connect(address, TIMEOUT_MS);
-        socket.setSoTimeout(TIMEOUT_MS);
-        verifyServerIdentity(socket, cfg.host);
+        try {
+          socket.connect(address, TIMEOUT_MS);
+          socket.setSoTimeout(TIMEOUT_MS);
+          verifyServerIdentity(socket, cfg.host);
+        } catch (java.io.IOException | RuntimeException err) {
+          socket.close();
+          throw err;
+        }
         writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
         reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
       } else {
         // Plain socket + STARTTLS upgrade (e.g. port 587)
         java.net.Socket plain = new java.net.Socket();
-        plain.connect(address, TIMEOUT_MS);
-        plain.setSoTimeout(TIMEOUT_MS);
-        writer = new BufferedWriter(new OutputStreamWriter(plain.getOutputStream(), StandardCharsets.UTF_8));
-        reader = new BufferedReader(new InputStreamReader(plain.getInputStream(), StandardCharsets.UTF_8));
+        boolean secured = false;
         try {
+          plain.connect(address, TIMEOUT_MS);
+          plain.setSoTimeout(TIMEOUT_MS);
+          writer = new BufferedWriter(new OutputStreamWriter(plain.getOutputStream(), StandardCharsets.UTF_8));
+          reader = new BufferedReader(new InputStreamReader(plain.getInputStream(), StandardCharsets.UTF_8));
           expect(reader, 220);
           sendLine(writer, "EHLO AuthCore");
           expect(reader, 250);
@@ -93,12 +99,14 @@ public final class EmailSender {
           verifyServerIdentity(socket, cfg.host);
           writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
           reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+          secured = true;
         } finally {
-          if (socket == null) plain.close();
+          if (!secured) plain.close();
         }
       }
 
       try {
+        if (cfg.useSsl) expect(reader, 220);
         sendLine(writer, "EHLO AuthCore");
         expect(reader, 250);
 
@@ -119,23 +127,23 @@ public final class EmailSender {
         expect(reader, 354);
 
         writer.write("From: AuthCore <" + cfg.from + ">");
-        writer.newLine();
+        writer.write("\r\n");
         writer.write("To: <" + to + ">");
-        writer.newLine();
+        writer.write("\r\n");
         // Header values must stay single-line: strip anything control-character-like.
         writer.write("Subject: " + in.potenfyr.authcore.util.Sanitizer.sanitize(subject, 200));
-        writer.newLine();
+        writer.write("\r\n");
         writer.write("MIME-Version: 1.0");
-        writer.newLine();
+        writer.write("\r\n");
         writer.write("Content-Type: text/plain; charset=UTF-8");
-        writer.newLine();
-        writer.newLine();
+        writer.write("\r\n");
+        writer.write("\r\n");
         // SMTP dot-stuffing: a body line consisting of "." would terminate DATA early and let the
         // rest of the body be interpreted as SMTP commands.
         writer.write(dotStuff(body));
-        writer.newLine();
+        writer.write("\r\n");
         writer.write(".");
-        writer.newLine();
+        writer.write("\r\n");
         writer.flush();
         expect(reader, 250);
 
@@ -182,13 +190,13 @@ public final class EmailSender {
   /** Writes a command line and flushes. */
   private static void sendLine(BufferedWriter writer, String line) throws java.io.IOException {
     writer.write(line);
-    writer.newLine();
+    writer.write("\r\n");
     writer.flush();
   }
 
   /**
    * SMTP data dot-stuffing (RFC 5321 §4.5.2): any line that starts with "." is prefixed with an
-   * extra ".", so a body line of "." can never terminate the DATA section early.
+   * extra ".", so a body line of "." can never terminate the DATA section early. Lines end in CRLF.
    */
   static String dotStuff(String body) {
     if (body == null) return "";
@@ -198,23 +206,20 @@ public final class EmailSender {
     for (int i = 0; i < normalized.length(); i++) {
       char character = normalized.charAt(i);
       if (lineStart && character == '.') out.append('.');
+      if (character == '\n') out.append('\r');
       out.append(character);
       lineStart = character == '\n';
     }
     return out.toString();
   }
 
-  /** Reads server responses until a line starting with the expected code is found. */
+  /** Reads one (possibly multi-line) reply and fails at once unless it carries the expected code. */
   private static void expect(BufferedReader reader, int code) throws java.io.IOException {
     String line;
     while ((line = reader.readLine()) != null) {
-      // "250-..." continuation vs "250 ..." final
-      if (line.length() >= 3 && line.startsWith(String.valueOf(code))) {
-        if (line.length() == 3 || line.charAt(3) == ' ') return;
-      }
-      // charAt(3) needs length >= 4 - a bare 3-char line ("250") threw
-      // StringIndexOutOfBoundsException here and aborted the whole send.
-      if (line.length() >= 4 && line.charAt(3) == '-') continue;
+      if (line.length() >= 4 && line.charAt(3) == '-') continue; // "250-..." continuation
+      if (line.startsWith(String.valueOf(code))) return;
+      throw new java.io.IOException("SMTP: expected " + code + " but got: " + line);
     }
     throw new java.io.IOException("SMTP: connection closed before code " + code);
   }

@@ -603,39 +603,14 @@ public class Admin {
         AuthCoreServer.LOGGER.debug(
             1, "{} used '/authcore export' command in the Server!", player.getName().getString());
 
-      com.google.gson.JsonArray list = new com.google.gson.JsonArray();
-      for (User u : User.users.values()) {
-        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
-        o.addProperty("uuid", u.uuid.toString());
-        o.addProperty("username", u.username);
-        o.addProperty("email", u.email);
-        o.addProperty("nickname", u.nickname);
-        o.addProperty("mode", u.isPremium ? "online-mode" : "offline-mode");
-        o.addProperty("ip", u.ipAddress);
-        o.addProperty("country", u.country.get());
-        o.addProperty("registered", u.isRegistered.get());
-        o.addProperty("registeredAtMs", u.registeredAtMs);
-        o.addProperty("userCreatedMs", u.userCreatedMs);
-        o.addProperty("risk", u.riskScore);
-        o.addProperty("locked", u.isLocked());
-        list.add(o);
-      }
-
-      java.nio.file.Path backupDir = AuthCoreServer.configPath.resolve("backups");
-      java.nio.file.Files.createDirectories(backupDir);
-      String stamp =
-          new java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss").format(new java.util.Date());
-      java.nio.file.Path out = backupDir.resolve("users-export-" + stamp + ".json");
-      java.nio.file.Files.writeString(
-          out, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(list));
-
-      in.potenfyr.authcore.security.SecurityLog.log("DB_EXPORT", "Exported " + list.size() + " users to " + out);
+      java.nio.file.Path out = in.potenfyr.authcore.security.Backups.exportUsersJson();
+      in.potenfyr.authcore.security.SecurityLog.log("DB_EXPORT", "Exported all users to " + out);
 
       if (player != null)
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptAdminBackupDone, out);
       return AuthCoreServer.LOGGER.info(
-          1, "Exported {} user(s) to {}", list.size(), out);
+          1, "Exported all users to {}", out);
     } catch (Exception err) {
       return AuthCoreServer.LOGGER.error(
           0, "Faced Error in '/authcore export' Command: ", err);
@@ -992,7 +967,7 @@ public class Admin {
       // ip-rules.conf is a separate file: without this an edited allow/deny list only took
       // effect after a restart (or by accident on the next honeypot hit).
       in.potenfyr.authcore.security.IpRules.load();
-
+      in.potenfyr.authcore.network.WebPanel.restart();
 
       if (player != null)
         return AuthCoreServer.LOGGER.toUser(
@@ -1164,7 +1139,12 @@ public class Admin {
             0, "User '{}' not Found in the database!", player.getName().getString());
 
       user.kick(AuthCoreServer.messages.promptUserDataDeleted, "Server");
-      user.delete("Deleted User Data By an Administrator!", true);
+      if (!user.delete("Deleted User Data By an Administrator!", true)) {
+        if (sourcePlayer != null)
+          in.potenfyr.authcore.compat.Compat.sendMessage(sourcePlayer,
+              in.potenfyr.authcore.compat.Compat.text("The database did not delete the account. Check the server log and try again."), false);
+        return AuthCoreServer.LOGGER.error(0, "User '{}' is still in the database. Check the connection and try again.", username);
+      }
 
       if (sourcePlayer != null)
         return AuthCoreServer.LOGGER.toUser(
@@ -1434,7 +1414,15 @@ public class Admin {
 
       User user = null;
 
-      if (uuid != null) user = User.users.get(uuid);
+      // The username argument also accepts a UUID, so the uuid branch is never reached by typing one.
+      if (uuid == null && username != null && username.length() == 36) {
+        try {
+          uuid = UUID.fromString(username);
+        } catch (IllegalArgumentException notAUuid) {
+          // look it up as a name
+        }
+      }
+      if (uuid != null) user = User.findByUuid(uuid);
       else if (username != null) user = User.getUserByUsername(username);
 
       if (user != null && user.isActive && !ModIntegrations.visibleTo(user.player.get(), player)) user = null;
@@ -1679,8 +1667,8 @@ public class Admin {
       if (zcord != AuthCoreServer.config.lobby.limboConfig.location.z)
         AuthCoreServer.config.lobby.limboConfig.location.z = zcord;
 
+      // No reload here: active Redis overrides block the save, and a reload would undo the change.
       HoconConf.saveConfig();
-      HoconConf.loadConfig();
 
       if (player != null)
         return AuthCoreServer.LOGGER.toUser(

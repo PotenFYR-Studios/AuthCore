@@ -228,6 +228,19 @@ public class AuthCoreServer {
               () -> in.potenfyr.authcore.security.Backups.runAutomaticBackup(),
               config.session.backup.intervalHours * 3600_000L);
 
+    // Network session keys expire quickly (a crashed server cannot remove them), so renew them.
+    in.potenfyr.authcore.util.TaskScheduler.getInstance()
+        .setInterval(
+            () -> {
+              if (!in.potenfyr.authcore.network.RedisManager.isEnabled()) return;
+              var online = in.potenfyr.authcore.models.User.users.values().stream()
+                  .filter(user -> user.isActive && user.isAuthenticated.get())
+                  .map(user -> user.uuid).distinct().toList();
+              IO_EXECUTOR.execute(
+                  () -> in.potenfyr.authcore.network.RedisManager.refreshSessions(online));
+            },
+            60_000L);
+
     // Rotating server announcements
     if (config.lobby.announcements != null && !config.lobby.announcements.isEmpty())
       in.potenfyr.authcore.util.TaskScheduler.getInstance()

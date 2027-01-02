@@ -185,6 +185,28 @@ public class Lobby {
    */
   private boolean anchorExact;
 
+  /** Exact X and Z of the anchor (only used while {@link #anchorExact} is true). */
+  private double positionExactX;
+
+  private double positionExactZ;
+
+  private double anchorX() {
+    return this.anchorExact ? this.positionExactX : this.position.getX() + 0.5;
+  }
+
+  private double anchorZ() {
+    return this.anchorExact ? this.positionExactZ : this.position.getZ() + 0.5;
+  }
+
+  /** Anchors the player exactly where they stand. */
+  private void anchorAt(ServerPlayer player) {
+    this.position = player.blockPosition();
+    this.anchorExact = true;
+    this.positionExactX = player.getX();
+    this.positionFeetY = player.getY();
+    this.positionExactZ = player.getZ();
+  }
+
   /** Position of the temporary anti-float platform (null when not placed). */
   private transient BlockPos platformPos = null;
 
@@ -229,6 +251,33 @@ public class Lobby {
    * leaking barrier is worse than the one-block drop it causes).
    */
   private static final int PLATFORM_RESTORE_MAX_ATTEMPTS = 60;
+
+  /** Remembers an operator removal of a locked player, so the unlock does not undo it. */
+  public static void trackAdminDeop(Object profile) {
+    // getId() on classic authlib, id() on the record types.
+    for (String accessor : new String[] {"getId", "id"}) {
+      try {
+        if (!(in.potenfyr.authcore.util.ReflectCache.method(profile.getClass(), accessor).invoke(profile)
+            instanceof UUID uuid)) continue;
+        User target = User.getUser(uuid);
+        if (target == null || !target.isInLobby.get()) return;
+        ADMIN_DEOPS_DURING_LIMBO.add(uuid);
+        AuthCoreServer.LOGGER.debug(
+            false, "{} was deopped while locked in the limbo - operator status stays removed", target.username);
+        return;
+      } catch (ReflectiveOperationException | RuntimeException ignored) {
+        // try the next accessor
+      }
+    }
+  }
+
+  /** Placed platforms by world and position. The delayed restore never runs once the server stops ticking. */
+  private static final java.util.Map<Object, Runnable> PENDING_PLATFORMS = new ConcurrentHashMap<>();
+
+  /** Removes every platform that is still in the world (server stop, before the worlds are saved). */
+  public static void restorePlatformsNow() {
+    for (Runnable restore : new java.util.ArrayList<>(PENDING_PLATFORMS.values())) restore.run();
+  }
 
   /** One restored player's fall-safety window. */
   private static final class RestoreGuard {
@@ -840,21 +889,18 @@ public class Lobby {
     // returning-player "only-on-first-time" rule). Without an anchor, teleport-back and the
     // per-tick re-assert guard are no-ops and the client can run free on its own prediction
     // while the server entity stays frozen.
-    if (this.position == null) {
-      this.position = blockPos;
-      this.anchorExact = true;
-    }
+    if (this.position == null) anchorAt(player);
+    blockPos = this.position;
 
     // Skip the actual teleport while the player's level is not resolvable yet (mid-join) -
     // the anchor is still stored, so the per-tick re-assert guard re-teleports as soon as
     // the level is available.
     if (world != null) {
-      if (this.anchorExact && player != null) {
+      if (this.anchorExact) {
         // The limbo teleport was skipped (limbo disabled / only-on-first-time): keep the player's
         // EXACT position. A block-floor snap would embed a player standing on a partial support
         // (slab/carpet/stair) half a block - and the anchor/guard must use the same height.
-        this.positionFeetY = player.getY();
-        Snapshot.teleportExact(player, world, player.getX(), player.getY(), player.getZ(), blockPos);
+        Snapshot.teleportExact(player, world, anchorX(), anchorFeetY(), anchorZ(), blockPos);
       } else {
         // Exact feet height of the anchor (partial supports walk above their block floor); every
         // guard comparison must use the same height the teleport used.
@@ -916,6 +962,7 @@ public class Lobby {
       // per-tick re-assert would keep teleporting them back into the barrier block.
       this.position = below.above();
       this.positionFeetY = this.position.getY();
+      this.anchorExact = false;
       in.potenfyr.authcore.compat.Compat.teleport(
           player,
           world,
@@ -928,6 +975,8 @@ public class Lobby {
 
     BlockState original = world.getBlockState(below);
     if (original.is(Blocks.BARRIER)) return; // another platform already occupies the spot
+    // A sign or banner has no collision shape, and only its block state would be restored.
+    if (world.getBlockEntity(below) != null) return;
     if (isSolidGround(world, below)) return; // never hide real ground under the platform
 
     if (!world.setBlock(below, Blocks.BARRIER.defaultBlockState(), 3)) {
@@ -939,6 +988,10 @@ public class Lobby {
     this.platformPos = below;
     this.platformOriginal = original;
     this.platformWorld = world;
+    final BlockPos placed = below;
+    PENDING_PLATFORMS.put(
+        java.util.Map.entry(world, placed),
+        () -> restorePlatformBlock(world, placed, original, PLATFORM_RESTORE_MAX_ATTEMPTS, false));
     AuthCoreServer.LOGGER.debug(
         false,
         "{} | anti-float platform placed at {} (was {})",
@@ -976,7 +1029,10 @@ public class Lobby {
       ServerLevel world, BlockPos pos, BlockState original, int attempt, boolean guardOccupied) {
     if (world == null || pos == null) return;
     BlockState current = world.getBlockState(pos);
-    if (!current.is(Blocks.BARRIER)) return;
+    if (!current.is(Blocks.BARRIER)) {
+      PENDING_PLATFORMS.remove(java.util.Map.entry(world, pos));
+      return;
+    }
 
     if (guardOccupied) {
       ServerPlayer standing = playerStandingOn(world, pos);
@@ -994,6 +1050,7 @@ public class Lobby {
     }
 
     world.setBlock(pos, original, 3);
+    PENDING_PLATFORMS.remove(java.util.Map.entry(world, pos));
     AuthCoreServer.LOGGER.debug(false, "Anti-float platform restored at {} (was {})", pos, original);
   }
 
@@ -1300,7 +1357,9 @@ public class Lobby {
     if (respawned == null || this.snapshot == null || !this.snapshot.wasDead()) return;
     if (!(respawned.getHealth() > 0.0F)) return;
     try {
-      this.snapshot.noteRespawn(respawned);
+      // The first respawn moves an exact anchor along, otherwise the guard would drag the player
+      // to the coordinates of their death.
+      if (this.snapshot.noteRespawn(respawned) && this.anchorExact) anchorAt(respawned);
       if (AuthCoreServer.config.lobby.preventDamage) {
         /*? if < 26.1 {*/
         respawned.setInvulnerable(true);
@@ -1355,18 +1414,18 @@ public class Lobby {
         in.potenfyr.authcore.compat.Compat.teleport(
             player,
             world,
-            this.position.getX() + 0.5,
+            anchorX(),
             anchorFeetY(),
-            this.position.getZ() + 0.5,
+            anchorZ(),
             in.potenfyr.authcore.compat.Compat.getYaw(player),
             in.potenfyr.authcore.compat.Compat.getPitch(player));
     // Guaranteed client correction - snaps the client back even if the teleport API above
     // failed or skipped the client notification on this version.
     in.potenfyr.authcore.compat.Compat.correctClientPosition(
         player,
-        this.position.getX() + 0.5,
+        anchorX(),
         anchorFeetY(),
-        this.position.getZ() + 0.5,
+        anchorZ(),
         in.potenfyr.authcore.compat.Compat.getYaw(player),
         in.potenfyr.authcore.compat.Compat.getPitch(player));
     if (!ok)
@@ -1394,9 +1453,9 @@ public class Lobby {
     double oldY;
     double oldZ;
     if (this.position != null) {
-      oldX = this.position.getX() + 0.5;
+      oldX = anchorX();
       oldY = anchorFeetY();
-      oldZ = this.position.getZ() + 0.5;
+      oldZ = anchorZ();
     } else {
       ServerPlayer player = this.user.player.get();
       if (player == null) return false;
@@ -1429,11 +1488,10 @@ public class Lobby {
    */
   public boolean isFarFromLobbyPos(double x, double y, double z, double radius) {
     if (this.position == null) return false;
-    // X/Z are the block CENTRE (the anchor teleport centres the player in the column), Y is the
-    // exact feet height - the same convention the anchor teleport uses.
-    double dx = x - (this.position.getX() + 0.5);
+    // The same coordinates the anchor teleport uses.
+    double dx = x - anchorX();
     double dy = y - anchorFeetY();
-    double dz = z - (this.position.getZ() + 0.5);
+    double dz = z - anchorZ();
     return (dx * dx + dy * dy + dz * dz) > (radius * radius);
   }
 
@@ -1547,6 +1605,9 @@ public class Lobby {
 
     private final boolean operator;
     private int opPermissionLevel = 0;
+
+    /** Whether the limbo itself took the operator status away (only then is it given back). */
+    private boolean opStripped;
     private boolean opBypassesPlayerLimit = false;
 
     /**
@@ -1691,8 +1752,11 @@ public class Lobby {
       }
 
       // --- SAFE OPERATORS ---
-      if (this.operator && AuthCoreServer.config.lobby.safeOperators)
+      if (this.operator && AuthCoreServer.config.lobby.safeOperators) {
+        ADMIN_DEOPS_DURING_LIMBO.remove(player.getUUID());
         in.potenfyr.authcore.compat.Compat.removeFromOperators(server, player);
+        this.opStripped = true;
+      }
 
       // --- FORCE ADVENTURE MODE ---
       // The game-mode-change mixin only blocks changes AWAY from adventure while in the
@@ -1825,7 +1889,7 @@ public class Lobby {
       // Re-grant only when no admin explicitly deopped the account WHILE it sat in the
       // limbo (tracked by PlayerListOpMixin): the snapshot was captured at LOCK time, so
       // blindly restoring it would resurrect operator powers over a concurrent deop.
-      if (this.operator && !ADMIN_DEOPS_DURING_LIMBO.remove(player.getUUID()))
+      if (this.opStripped && !ADMIN_DEOPS_DURING_LIMBO.remove(player.getUUID()))
         in.potenfyr.authcore.compat.Compat.addToOperators(
             server, player, this.opPermissionLevel, this.opBypassesPlayerLimit);
 
@@ -1859,9 +1923,9 @@ public class Lobby {
      * respawn point instead of leaving them at the limbo anchor or sending them back to the place
      * they died. Only the first respawn of the session is recorded.
      */
-    void noteRespawn(ServerPlayer player) {
-      if (!this.dead || this.respawnKnown || player == null) return;
-      if (!(player.getHealth() > 0.0F)) return;
+    boolean noteRespawn(ServerPlayer player) {
+      if (!this.dead || this.respawnKnown || player == null) return false;
+      if (!(player.getHealth() > 0.0F)) return false;
       this.respawnX = player.getX();
       this.respawnY = player.getY();
       this.respawnZ = player.getZ();
@@ -1869,12 +1933,13 @@ public class Lobby {
           in.potenfyr.authcore.compat.Compat.worldRegistryKey(
               in.potenfyr.authcore.compat.Compat.playerLevel(player));
       this.respawnKnown = true;
+      return true;
     }
 
     /** Restore for a player that was captured dead (see {@link #dead}). Never revives them. */
     private void resetDead(ServerPlayer player, MinecraftServer server) {
       // Operator status is identity, not life state - restore it exactly like the normal path.
-      if (this.operator && !ADMIN_DEOPS_DURING_LIMBO.remove(player.getUUID()))
+      if (this.opStripped && !ADMIN_DEOPS_DURING_LIMBO.remove(player.getUUID()))
         in.potenfyr.authcore.compat.Compat.addToOperators(
             server, player, this.opPermissionLevel, this.opBypassesPlayerLimit);
 

@@ -9,6 +9,7 @@
     "CommandManagerIntMixin",
     "CommandManagerMixin",
     "CommandManagerSourceMixin",
+    "DeOpCommandsMixin",
     "EntityMixin",
     "InventoryMixin",
     "ItemEntityMixin",

@@ -112,8 +112,7 @@ public final class MapImageCaptcha {
     }
     boolean match = MessageDigest.isEqual(digest(normalised), challenge.digest());
     if (match) {
-      CHALLENGES.remove(playerId); // single use
-      return true;
+      return CHALLENGES.remove(playerId, challenge); // single use, one winner under concurrency
     }
     return registerFailure(playerId, challenge);
   }

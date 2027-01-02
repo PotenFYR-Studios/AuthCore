@@ -679,7 +679,7 @@ public final class SelfTest {
 
   /**
    * Simulates the whole give/take lifecycle with a dummy inventory (no client needed): give,
-   * replace, move to another slot, restore, death (map dropped -&gt; no duplicate), crash recovery
+   * replace, move to another slot, restore, death (map dropped -&gt; item returned once), crash recovery
    * from the persisted ids, offhand removal, a completely full inventory, the per-player rate limit
    * and the config kill-switch. Everything runs against the REAL map factory and the REAL service.
    */
@@ -753,15 +753,17 @@ public final class SelfTest {
               && full[0].getItem() == net.minecraft.world.item.Items.STONE
               && tempMapCount(full) == 0;
 
-      // --- death/drop: the map and the saved item are gone -> clear must not duplicate them -----
+      // --- death/drop: the map is gone, the item it replaced must come back exactly once ------
       ItemStack[] dead = emptyInventory();
       dead[0] = new ItemStack(net.minecraft.world.item.Items.DIRT, 9);
       MapImageService.Slots deadSlots = dummySlots(dead, 0);
       UUID deadId = UUID.randomUUID();
       MapImageService.showInto(deadId, deadSlots, level, image);
-      java.util.Arrays.fill(dead, ItemStack.EMPTY); // death: vanilla dropped everything
+      java.util.Arrays.fill(dead, ItemStack.EMPTY); // vanilla dropped the map
       boolean deathCleared = MapImageService.clearInto(deadId, deadSlots);
-      boolean deathSafe = deathCleared && tempMapCount(dead) == 0 && isEmptyStack(dead[0]);
+      boolean deathSafe = deathCleared && tempMapCount(dead) == 0
+              && dead[0].getItem() == net.minecraft.world.item.Items.DIRT && dead[0].getCount() == 9
+              && !MapImageService.clearInto(deadId, deadSlots);
 
       // --- offhand: a map moved to the offhand must be removed as well ---------------------------
       ItemStack[] offhandItems = emptyInventory();
@@ -846,7 +848,7 @@ public final class SelfTest {
           "map-lifecycle-simulation",
           ok,
           "give=" + given + " render=" + renders + " restore=" + restored + " replace=" + replaced
-              + " moved-slot=" + movedRestored + " death-no-dupe=" + deathSafe + " offhand="
+              + " moved-slot=" + movedRestored + " death-restore=" + deathSafe + " offhand="
               + offhandRemoved + " crash-recovery=" + recovered + " stale-display="
               + staleRecovered + " rate-limit=" + rateLimited + " kill-switch=" + killSwitch);
     } catch (Throwable err) {

@@ -234,8 +234,7 @@ public final class AuthCoreApi {
     if (user == null) return false;
     if (AuthCoreServer.server != null && !onServerThread()) return false;
     if (user.isActive) user.kick(AuthCoreServer.messages.promptUserDataDeleted, "API");
-    user.delete("Deleted via AuthCoreApi", true);
-    return true;
+    return user.delete("Deleted via AuthCoreApi", true);
   }
 
   /** Fetches the online player entity for the user, if present. */

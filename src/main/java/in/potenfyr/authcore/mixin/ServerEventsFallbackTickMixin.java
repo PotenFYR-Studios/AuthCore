@@ -28,6 +28,7 @@ abstract class ServerEventsFallbackTickMixin {
   @Inject(method = "stopServer()V", at = @At("HEAD"), require = 0)
   private void authCore$stopContexts(CallbackInfo ci) {
     in.potenfyr.authcore.network.McApiManager.PermissionUtil.stopContexts();
+    in.potenfyr.authcore.models.Lobby.restorePlatformsNow();
   }
 
   @Inject(

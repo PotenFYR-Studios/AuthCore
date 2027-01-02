@@ -33,6 +33,8 @@ public class Database {
   /** Set when the schema migration could not be completed automatically. */
   public static volatile boolean migrationBlocked = false;
 
+  private static boolean schemaChecked;
+
   /** SQL Connection with java driver. */
   public static volatile Connection connection;
 
@@ -60,7 +62,10 @@ public class Database {
   public static boolean connect() {
     // Never swap the connection while another thread is mid-query.
     synchronized (DB_MONITOR) {
-      return connectLocked();
+      if (!connectLocked()) return false;
+      // The database can come up after the server: create the schema on the first connection.
+      if (!schemaChecked) initSchema();
+      return true;
     }
   }
 
@@ -315,9 +320,14 @@ public class Database {
   }
 
   /** Load the Database creation and replace! */
-  public static synchronized void load() {
-    if (!connect()) return;
+  public static void load() {
+    synchronized (DB_MONITOR) {
+      if (connectLocked()) initSchema();
+    }
+  }
 
+  private static void initSchema() {
+    schemaChecked = true;
     try (Statement stmt = connection.createStatement()) {
       // DIALECT-AWARE DDL: the previous hard-coded SQLite syntax silently BRICKED MySQL and
       // PostgreSQL servers at boot - "AUTOINCREMENT" does not exist there (MySQL wants
@@ -405,7 +415,7 @@ public class Database {
 
       // Add missing columns (schema migration for older databases)
       for (var entry : expected.entrySet())
-        if (!existing.contains(entry.getKey())) {
+        if (!existing.contains(entry.getKey().toLowerCase(java.util.Locale.ROOT))) {
           String sql =
               "ALTER TABLE USERS ADD COLUMN " + entry.getKey() + " " + entry.getValue() + ";";
           stmt.execute(sql);
@@ -488,16 +498,16 @@ public class Database {
     AuthCoreServer.LOGGER.error(false, "==========================================================");
   }
 
-  /** Reads the existing column names of the USERS table (dialect-aware). */
+  /** Reads the existing column names of the USERS table in lower case (dialect-aware). */
   private static Set<String> readExistingColumns(Statement stmt) throws SQLException {
     Set<String> existing = new HashSet<>();
 
     if (dialect == Dialect.SQLITE) {
       try (ResultSet rs = stmt.executeQuery("PRAGMA table_info(USERS);")) {
-        while (rs.next()) existing.add(rs.getString("name"));
+        while (rs.next()) existing.add(rs.getString("name").toLowerCase(java.util.Locale.ROOT));
       }
     } else {
-      String schema = dialect == Dialect.POSTGRESQL ? "public" : connection.getCatalog();
+      String schema = dialect == Dialect.POSTGRESQL ? connection.getSchema() : connection.getCatalog();
       // Parameterized (never string-built): the schema/catalog value comes from server
       // configuration, and a quote inside a database name would otherwise break - or
       // inject into - the metadata query.
@@ -506,7 +516,7 @@ public class Database {
                   "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = ?"
                       + " AND TABLE_SCHEMA = ?");
           ResultSet rs = execColumnQuery(ps, schema)) {
-        while (rs.next()) existing.add(rs.getString(1));
+        while (rs.next()) existing.add(rs.getString(1).toLowerCase(java.util.Locale.ROOT));
       }
     }
     return existing;
@@ -514,7 +524,8 @@ public class Database {
 
   /** Binds the schema parameter and runs the information_schema column query. */
   private static ResultSet execColumnQuery(PreparedStatement ps, String schema) throws SQLException {
-    ps.setString(1, "USERS");
+    // PostgreSQL folds unquoted identifiers to lower case.
+    ps.setString(1, dialect == Dialect.POSTGRESQL ? "users" : "USERS");
     ps.setString(2, schema == null ? "" : schema);
     return ps.executeQuery();
   }

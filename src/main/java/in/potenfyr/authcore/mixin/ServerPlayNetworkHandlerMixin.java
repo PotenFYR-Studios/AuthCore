@@ -495,6 +495,25 @@ abstract class ServerPlayNetworkHandlerMixin {
 
     ServerboundPlayerActionPacket.Action action = packet.getAction();
 
+    // The 1.21.11+ spear attack skips Player.attack and the interact packet. Compared by name: the
+    // constant does not exist on older versions.
+    if ("STAB".equals(action.name())) {
+      ci.cancel();
+      return;
+    }
+
+    // Starting to dig already triggers the block (dragon egg teleport, note block), even though the
+    // break itself is refused later.
+    if (action == ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK
+        && !AuthCoreServer.config.lobby.allowBlockBreaking) {
+      AuthCoreServer.LOGGER.violation(
+          false,
+          user,
+          user.connection, AuthCoreServer.messages.promptUserBreakBlockNotAllowed);
+      ci.cancel();
+      return;
+    }
+
     // Offhand swap restriction.
     if (action == ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND) {
       if (!AuthCoreServer.config.lobby.allowItemSwapping) {

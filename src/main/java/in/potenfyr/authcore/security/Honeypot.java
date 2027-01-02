@@ -102,13 +102,14 @@ public final class Honeypot {
       Files.createDirectories(AuthCoreServer.configPath);
       Files.writeString(
           rules,
-          "deny " + ip + System.lineSeparator(),
+          // Leading break: a hand-edited file may not end in one, which would merge two rules.
+          System.lineSeparator() + "deny " + ip + System.lineSeparator(),
           StandardOpenOption.CREATE,
           StandardOpenOption.APPEND);
       // IpRules.load() is a lock-free copy-on-write reload, so this honeypot thread never blocks
       // the server thread's per-join isDenied() check.
       IpRules.load();
-    } catch (IOException err) {
+    } catch (IOException | RuntimeException err) {
       AuthCoreServer.LOGGER.error(false, "Failed to write honeypot ban rule:", err);
     }
   }

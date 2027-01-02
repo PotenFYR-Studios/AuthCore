@@ -71,7 +71,7 @@ intended:
   - web panel auth: unauthenticated request -> 401, valid bearer token -> 200
   - web panel CORS: a cross-origin request must NOT receive a wildcard grant
   - Discord linking: a bare link code without the real `discordId` is rejected
-  - in-mod simulation suite (`/authcore simulate`, owner-only and disabled by default, **20
+  - in-mod simulation suite (`/authcore simulate`, owner-only and disabled by default, **21
     checks**): real hash/verify with the configured algorithm, live `PASSWORD_HISTORY` round-trip on
     the actual database, rate-limiter eviction, landing/support geometry with dummy block columns,
     the landing-clearance rule (decorated/partial blocks are landable, full blocks are not) and the
@@ -81,7 +81,7 @@ intended:
     fail-closed/fail-open), an SRG/Forge runtime simulation (dummy command sources with unreachable
     mapping names), a real map-image render check (runtime-discovered colour palette, exact map-data
     round-trip, locked map that terrain cannot re-colour), a map give/take lifecycle simulation with
-    a dummy inventory (give, replace, moved slot, restore, death/no-dupe, offhand, crash recovery,
+    a dummy inventory (give, replace, moved slot, restore, death/drop, offhand, crash recovery,
     rate limit, config kill-switch), a map-content simulation (QR codes rendered through the map
     palette and sampled module-by-module back to the original matrix, captcha/label glyphs sampled
     cell-by-cell, the captcha state machine - single use, attempts, expiry - and the input bounds of

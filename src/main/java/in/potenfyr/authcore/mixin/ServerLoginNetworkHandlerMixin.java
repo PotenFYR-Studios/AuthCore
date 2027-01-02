@@ -51,7 +51,22 @@ abstract class ServerLoginNetworkHandlerMixin {
     String username = readName(packet);
     UUID uuid = readProfileId(packet);
 
-    if (username == null || uuid == null) return;
+    if (username == null) return;
+    var remote = in.potenfyr.authcore.compat.Compat.networkConnection(this);
+    // Under modern forwarding the player's own address is not known yet, and the proxy already
+    // refuses duplicate logins.
+    if (remote != null && remote.getRemoteAddress() instanceof java.net.InetSocketAddress address
+        && address.getAddress() != null
+        && !in.potenfyr.authcore.network.ProxySupport.isModernForwardingConfigured()
+        && in.potenfyr.authcore.models.User.sessionHeldElsewhere(username, address.getAddress().getHostAddress())) {
+      AuthCoreServer.LOGGER.login("{} | login refused, an authenticated session from another address is active",
+          in.potenfyr.authcore.util.Sanitizer.logDetail(username));
+      this.disconnect(in.potenfyr.authcore.compat.Compat.text(
+          AuthCoreServer.messages.promptUserAnotherAccountSession.logout.text));
+      ci.cancel();
+      return;
+    }
+    if (uuid == null) return;
 
     // Packet sequence validation: start tracking on first hello, record the packet.
     in.potenfyr.authcore.events.ServerEvents.startPacketTracking(this);

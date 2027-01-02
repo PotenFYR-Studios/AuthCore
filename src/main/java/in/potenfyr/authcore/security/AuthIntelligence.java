@@ -151,13 +151,13 @@ public final class AuthIntelligence {
     if (ip == null || ip.isBlank()) return false;
     Config.Session.AuthIntelligenceConfig cfg = config();
     if (cfg == null || !cfg.loginFlood.enabled) return false;
-    return isBlockedIn(IP_LOGIN_BLOCKS, ip);
+    return isBlockedIn(IP_LOGIN_BLOCKS, RateLimiter.ipKey(ip));
   }
 
   /** Remaining login-flood penalty in milliseconds (0 when not blocked). */
   public static long loginBlockRemainingMs(String ip) {
     if (!isLoginBlocked(ip)) return 0L;
-    Long until = IP_LOGIN_BLOCKS.get(ip);
+    Long until = IP_LOGIN_BLOCKS.get(RateLimiter.ipKey(ip));
     return until == null ? 0L : Math.max(0L, until - System.currentTimeMillis());
   }
 
@@ -169,6 +169,8 @@ public final class AuthIntelligence {
     if (cfg == null) return;
 
     // Per-IP login flood (and temporary block).
+    // IPv6 is keyed by /64: one client owns the whole prefix and could rotate past the block.
+    ip = RateLimiter.ipKey(ip);
     Config.Session.LoginFloodConfig flood = cfg.loginFlood;
     if (flood.enabled && ip != null && !ip.isBlank()) {
       Window w =
@@ -303,6 +305,7 @@ public final class AuthIntelligence {
     if (cfg == null || ip == null || ip.isBlank()) return;
     Config.Session.RegistrationFarmConfig farm = cfg.registrationFarm;
     if (!farm.enabled) return;
+    ip = RateLimiter.ipKey(ip);
     Window w =
         IP_REGISTRATIONS.computeIfAbsent(ip, k -> new Window(farm.windowMin * 60_000L));
       boundWindows(IP_REGISTRATIONS, 8192);
@@ -330,7 +333,7 @@ public final class AuthIntelligence {
     if (ip == null || ip.isBlank()) return false;
     Config.Session.AuthIntelligenceConfig cfg = config();
     if (cfg == null) return false;
-    return (cfg.registrationFarm.enabled && isIpBlocked(ip)) || isLoginBlocked(ip);
+    return (cfg.registrationFarm.enabled && isIpBlocked(RateLimiter.ipKey(ip))) || isLoginBlocked(ip);
   }
 
   // ------------------------------------------------------------------ login-timing distribution

@@ -42,6 +42,8 @@ abstract class ServerPlayerDeathMixin {
   private void authCore$logDeath(DamageSource source, CallbackInfo ci) {
     try {
       ServerPlayer player = (ServerPlayer) (Object) this;
+      // Before vanilla drops the inventory: give back the item a map image replaced.
+      in.potenfyr.authcore.util.MapImageService.clear(player);
       String msgId = source == null ? "unknown" : source.getMsgId();
       String attacker =
           source != null && source.getEntity() != null

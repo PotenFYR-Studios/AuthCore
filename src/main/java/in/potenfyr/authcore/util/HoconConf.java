@@ -21,7 +21,7 @@ import org.spongepowered.configurate.objectmapping.ObjectMapper;
  *   settings.conf          - root-level settings (version, language, debugMode, logging, cache)
  *   lobby.conf             - the `lobby { ... }` block (limbo restrictions, captcha, timeout)
  *   session.conf           - the `session { ... }` block (auth flow, sessions, SSO, client guard)
- *   password-rules.conf    - the `passwordRules { ... }` block
+ *   password-rules.conf    - the `password-rules { ... }` block
  *   commands.conf          - the `commands { ... }` block (permissions per command)
  *   database.conf          - the `database { ... }` block (SQLite/MySQL/PostgreSQL/Redis)
  *   messages-&lt;lang&gt;.conf   - player-facing messages (messages.conf for English)
@@ -46,7 +46,7 @@ public class HoconConf {
   static {
     SECTION_FILES.put("lobby", "lobby.conf");
     SECTION_FILES.put("session", "session.conf");
-    SECTION_FILES.put("passwordRules", "password-rules.conf");
+    SECTION_FILES.put("password-rules", "password-rules.conf");
     SECTION_FILES.put("commands", "commands.conf");
     SECTION_FILES.put("database", "database.conf");
   }
@@ -163,10 +163,6 @@ public class HoconConf {
     try {
       if (!CONFIG_DIR.toFile().exists()) Files.createDirectories(CONFIG_DIR);
 
-      // Reset per-load diagnostics so a reload after fixing a broken file can save again.
-      configFilesBroken = false;
-      messagesFileBroken = false;
-
       loadConfig();
 
       // Messages must be loaded BEFORE the migration runner: message-default migrations
@@ -187,17 +183,8 @@ public class HoconConf {
       // this applies structural transforms between config versions and bumps the version).
       in.potenfyr.authcore.util.ConfigMigrator.migrate();
 
-      // Never persist a config tree that fell back to defaults because a file was unparseable,
-      // and never persist runtime Redis overrides into the admin's local files.
-      if (configFilesBroken)
-        AuthCoreServer.LOGGER.warn(
-            false,
-            "One or more config files failed to parse - NOT overwriting them (fix the files and restart/reload).");
-      else saveConfig();
-      if (messagesFileBroken)
-        AuthCoreServer.LOGGER.warn(
-            false, "The messages file failed to parse - NOT overwriting it.");
-      else saveMessages();
+      saveConfig();
+      saveMessages();
 
       AuthCoreServer.LOGGER.info(
           true, "Configuration from .conf files has been successfully loaded.");
@@ -244,7 +231,8 @@ public class HoconConf {
         // so merge the wrapper's CHILDREN into the target block - merging the file
         // root directly would double-nest (session.session.*) and silently drop
         // every section-file override.
-        var block = section.node(entry.getKey());
+        // Older releases documented the block as passwordRules { ... }.
+        var block = section.node(section.hasChild("passwordRules") ? "passwordRules" : entry.getKey());
         if (block != null && !block.empty()) wrapped.node(entry.getKey()).mergeFrom(block);
         else wrapped.node(entry.getKey()).mergeFrom(section);
         // mergeFrom fills missing values; make the section the primary tree, then
@@ -270,6 +258,9 @@ public class HoconConf {
     var auth = session.node("authentication");
     // Never convert server to a mixed-access policy just to retain a reconnect preference.
     boolean resume = session.node("enable-sessions").getBoolean(true);
+    // Every guide used this spelling, but the generated key is allow-t-o-t-p-support: 2FA stayed off.
+    var totp = auth.node("allow-totp-support");
+    if (!totp.virtual()) auth.node("allow-t-o-t-p-support").set(totp.getBoolean());
     // Indefinite account trust requires explicit opt-in, even if legacy sessions were on.
     for (String key : java.util.List.of("online-players", "offline-players")) {
       String value = session.node(key).getString();
@@ -298,10 +289,16 @@ public class HoconConf {
    * the bundled defaults on the first save.
    */
   public static void loadConfig() {
+    // Reset so a reload after fixing a broken file can save again.
+    configFilesBroken = false;
     try {
       ObjectMapper<Config> mapper = ObjectMapper.factory().get(Config.class);
 
       var node = buildMergedNode();
+      if (configFilesBroken && AuthCoreServer.config != null) {
+        AuthCoreServer.LOGGER.warn(false, "Reload skipped: a config file is broken. The running configuration stays active.");
+        return;
+      }
       migrateLoginPolicy(node.node("session"));
       AuthCoreServer.config = mapper.load(node);
 
@@ -315,7 +312,9 @@ public class HoconConf {
     } catch (ConfigurateException err) {
       AuthCoreServer.LOGGER.error(
           false, "Facing error while loading the configuration files: ", err);
-      AuthCoreServer.config = new Config();
+      // A wrong value type parses but does not map. Saving now would replace every file.
+      configFilesBroken = true;
+      if (AuthCoreServer.config == null) AuthCoreServer.config = new Config();
     } finally {
       in.potenfyr.authcore.security.SecurityConfiguration.enforce(AuthCoreServer.config);
       var session = AuthCoreServer.config.session;
@@ -348,6 +347,7 @@ public class HoconConf {
    * are picked up automatically and checked for completeness.
    */
   public static void loadMessages() {
+    messagesFileBroken = false;
     try {
       ObjectMapper<Messages> mapper = ObjectMapper.factory().get(Messages.class);
 
@@ -442,7 +442,9 @@ public class HoconConf {
 
       int applied = 0;
       for (var entry : overrideNode.childrenMap().entrySet()) {
-        node.node(entry.getKey()).set(entry.getValue());
+        // mergeFrom only fills gaps: the override wins and the rest of the block stays local.
+        var local = node.node(entry.getKey());
+        local.set(entry.getValue().copy().mergeFrom(local));
         applied++;
       }
 
@@ -465,6 +467,13 @@ public class HoconConf {
    */
   public static void saveConfig() {
     if (AuthCoreServer.config == null) return;
+    if (configFilesBroken) {
+      // The in-memory config does not hold what the admin wrote in the broken file.
+      AuthCoreServer.LOGGER.warn(
+          false,
+          "One or more config files failed to load - NOT overwriting them (fix the files and restart/reload).");
+      return;
+    }
     if (redisOverridesActive) {
       // The in-memory config contains runtime Redis overrides - writing it would persist values
       // the admin never set locally (and let anyone with Redis write access own the config).
@@ -500,6 +509,10 @@ public class HoconConf {
   /** Manually saves the current in-memory messages to the file. */
   public static void saveMessages() {
     if (AuthCoreServer.messages == null) return;
+    if (messagesFileBroken) {
+      AuthCoreServer.LOGGER.warn(false, "The messages file failed to parse - NOT overwriting it.");
+      return;
+    }
     try {
       ObjectMapper<Messages> mapper = ObjectMapper.factory().get(Messages.class);
       HoconConfigurationLoader loader = resolveMessagesLoader();

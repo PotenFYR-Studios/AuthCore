@@ -374,9 +374,9 @@ public class Login {
    */
   private static void upgradeHashIfNeeded(User user, String password) {
     try {
-      String configured = AuthCoreServer.config.passwordRules.passwordHashAlgorithm;
-      if (configured == null || configured.isBlank()) return;
-      if (in.potenfyr.authcore.security.Encrypter.isWeakAlgorithm(configured)) return; // never downgrade
+      // A weak or unknown setting resolves to argon2, as for every new credential.
+      String configured =
+          Encrypter.newCredentialAlgorithm(AuthCoreServer.config.passwordRules.passwordHashAlgorithm);
 
       String storedAlgo = user.passwordEncryption;
       boolean weak = in.potenfyr.authcore.security.Encrypter.isWeakAlgorithm(storedAlgo);

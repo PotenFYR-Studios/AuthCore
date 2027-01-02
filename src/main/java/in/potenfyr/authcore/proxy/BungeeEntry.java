@@ -106,26 +106,37 @@ public final class BungeeEntry extends Plugin implements Listener {
     }
   }
 
+  /** The session belongs to one connection: the next one has to authenticate on a backend again. */
+  @EventHandler
+  public void onDisconnect(net.md_5.bungee.api.event.PlayerDisconnectEvent event) {
+    UUID uuid = event.getPlayer().getUniqueId();
+    if (uuid != null) SessionCache.update(uuid.toString(), false);
+  }
+
   @EventHandler
   public void onPluginMessage(PluginMessageEvent event) {
     try {
       if (config == null || !config.enabled) return;
       String tag = event.getTag();
       if (tag == null) return;
+      // BungeeCord reports its own channel under the old name on every version.
+      if ("BungeeCord".equals(tag)) tag = InteropMessages.BUNGEE_CHANNEL;
       if (!InteropMessages.isInteropChannel(tag)) return;
 
       // SECURITY: AUTH_CHANGED payloads are client-spoofable if accepted from players.
-      // Only backend-server connections may speak for AuthCore, and the message is always
-      // consumed so it can never be forwarded to other clients.
+      // Only backend-server connections may speak for AuthCore. Its messages are consumed here;
+      // messages of other plugins on the shared channel (Connect, Forward) must pass.
       if (!(event.getSender() instanceof net.md_5.bungee.api.connection.Server)) {
         event.setCancelled(true);
         return;
       }
-      event.setCancelled(true);
-
-      if (InteropMessages.handle(tag, event.getData())) {
-        SessionCache.prune(config.sessionTimeoutMs);
-      }
+      UUID owner =
+          event.getReceiver() instanceof net.md_5.bungee.api.connection.ProxiedPlayer player
+              ? player.getUniqueId()
+              : null;
+      boolean handled = InteropMessages.handle(tag, event.getData(), owner);
+      if (handled) SessionCache.prune(config.sessionTimeoutMs);
+      if (handled || InteropMessages.CHANNEL.equals(tag)) event.setCancelled(true);
     } catch (Throwable ignored) {
       // interop is best-effort
     }

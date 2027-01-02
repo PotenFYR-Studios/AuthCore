@@ -33,7 +33,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @SuppressWarnings({"mapping", "unresolvable-target"})
 abstract class ServerPlayerCombatMixin {
 
-/*? if fabric {*/
 /*? if < 1.21.2 {*/
 /*  @Inject(
       method = "hurt(Lnet/minecraft/world/damagesource/DamageSource;F)Z",
@@ -72,7 +71,6 @@ abstract class ServerPlayerCombatMixin {
     recordCombat(source);
   }
 /*?}*/
-/*?}*/
 
   /** Blocks elytra gliding while in the lobby - hack clients use it to "fly".
    *  <p>{@code updateFallFlying} is the per-tick glide driver on every version
@@ -107,23 +105,26 @@ abstract class ServerPlayerCombatMixin {
   }
 
 
-  /** Marks the player's combat window when the damage source matches the combat rules. */
+  /** Tags both sides: leaving mid-fight is combat-logging for the attacker as well. */
   private void recordCombat(DamageSource source) {
-    if (!((Object) this instanceof net.minecraft.server.level.ServerPlayer player)) return;
-    in.potenfyr.authcore.models.User user = in.potenfyr.authcore.models.User.getUser(player);
-    if (user == null || user.isInLobby.get()) return;
-    if (in.potenfyr.authcore.AuthCoreServer.config == null
-        || !in.potenfyr.authcore.AuthCoreServer.config.session.combatLog.enabled) return;
-
+    Object victim = this;
     net.minecraft.world.entity.Entity attacker = source.getEntity();
-    in.potenfyr.authcore.models.Config.Session.CombatLogConfig cfg =
-        in.potenfyr.authcore.AuthCoreServer.config.session.combatLog;
-    boolean fromPlayer = attacker instanceof net.minecraft.server.level.ServerPlayer;
-    boolean fromMob = attacker instanceof Mob;
+    tagCombat(victim, attacker);
+    if (attacker != null && attacker != victim) tagCombat(attacker, victim);
+  }
 
-    if ((fromPlayer && cfg.detectFromPlayers)
-        || (fromMob && cfg.detectFromMobs)
-        || (attacker == null && cfg.detectFromEnvironmental))
+  /** Marks the player's combat window when the opponent matches the combat rules. */
+  private static void tagCombat(Object fighter, Object opponent) {
+    if (!(fighter instanceof net.minecraft.server.level.ServerPlayer player)) return;
+    in.potenfyr.authcore.models.User user = in.potenfyr.authcore.models.User.getUser(player);
+    if (user == null || user.isInLobby.get() || AuthCoreServer.config == null) return;
+
+    in.potenfyr.authcore.models.Config.Session.CombatLogConfig cfg =
+        AuthCoreServer.config.session.combatLog;
+    if (!cfg.enabled) return;
+    if ((opponent instanceof net.minecraft.server.level.ServerPlayer && cfg.detectFromPlayers)
+        || (opponent instanceof Mob && cfg.detectFromMobs)
+        || (opponent == null && cfg.detectFromEnvironmental))
       user.lastCombatDetectMs = System.currentTimeMillis();
   }
 }

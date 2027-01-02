@@ -34,23 +34,28 @@ public final class InteropMessages {
    * @return {@code true} when a valid AUTH_CHANGED message was parsed and cached
    */
   public static boolean handle(String channel, byte[] data) {
-    if (!isInteropChannel(channel) || data == null || data.length == 0) return false;
-
-    int offset = 0;
-    if (BUNGEE_CHANNEL.equals(channel)) {
-      // bungeecord:main payload = "AuthCore\0AUTH_CHANGED|..." - matched at the byte level so
-      // no charset decode or trim can eat the separator.
-      byte[] sub = BUNGEE_SUBCHANNEL.getBytes(StandardCharsets.US_ASCII);
-      if (data.length <= sub.length + 1) return false;
-      for (int i = 0; i < sub.length; i++) if (data[i] != sub[i]) return false;
-      if (data[sub.length] != 0) return false;
-      offset = sub.length + 1;
-    }
-
-    return apply(new String(data, offset, data.length - offset, StandardCharsets.US_ASCII));
+    return handle(channel, data, null);
   }
 
-  private static boolean apply(String line) {
+  /**
+   * Same, for a message that arrived on {@code owner}'s own backend connection. The state is stored
+   * under the id the proxy knows: a backend that does not adopt forwarded ids sends its offline id.
+   */
+  public static boolean handle(String channel, byte[] data, java.util.UUID owner) {
+    if (!isInteropChannel(channel) || data == null || data.length == 0) return false;
+
+    if (BUNGEE_CHANNEL.equals(channel)) {
+      // The BungeeCord channel is a sequence of writeUTF strings: subchannel, then the message.
+      try (var in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(data))) {
+        return BUNGEE_SUBCHANNEL.equals(in.readUTF()) && apply(in.readUTF(), owner);
+      } catch (java.io.IOException malformed) {
+        return false;
+      }
+    }
+    return apply(new String(data, StandardCharsets.US_ASCII), owner);
+  }
+
+  private static boolean apply(String line, java.util.UUID owner) {
     // NUL padding at the end of a plugin-message buffer must not defeat the match.
     int end = line.length();
     while (end > 0 && line.charAt(end - 1) == '\u0000') end--;
@@ -69,6 +74,7 @@ public final class InteropMessages {
     }
 
     if (!uuid.toString().equalsIgnoreCase(parts[1])) return false;
+    if (owner != null) uuid = owner;
     if (!"0".equals(parts[3]) && !"1".equals(parts[3])) {
       SessionCache.update(uuid.toString(), false);
       return false;

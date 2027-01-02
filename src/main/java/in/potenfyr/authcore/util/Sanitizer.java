@@ -103,7 +103,7 @@ public final class Sanitizer {
   public static boolean isSafeDiscordId(String id) {
     if (id == null || id.length() < 15 || id.length() > 21) return false;
     for (int i = 0; i < id.length(); i++) {
-      if (!Character.isDigit(id.charAt(i))) return false;
+      if (id.charAt(i) < '0' || id.charAt(i) > '9') return false;
     }
     return true;
   }

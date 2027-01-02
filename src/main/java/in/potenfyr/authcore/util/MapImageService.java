@@ -226,25 +226,24 @@ public final class MapImageService {
     try {
       int size = Math.max(0, slots.size());
       int firstFreed = -1;
-      boolean mapStillPresent = false;
       for (int i = 0; i < size; i++) {
         ItemStack stack = slots.get(i);
         if (stack == null || stack.isEmpty()) continue;
         if (MapImageMapFactory.mapId(stack) == display.mapId) {
           slots.set(i, ItemStack.EMPTY);
           if (firstFreed < 0) firstFreed = i;
-          mapStillPresent = true;
         }
       }
-      // Restore only when the map was still carried: after a death/respawn the old item was already
-      // dropped by vanilla, and restoring it here would duplicate it. The target slot is the one the
-      // map just left whenever the original slot is taken, so the restore always fits.
-      if (mapStillPresent) {
+      // The replaced item exists only in this display, so it is always given back, also when the map
+      // itself was dropped: original slot, else the one the map just left, else any free main slot (36+ is armor).
+      if (!isEmpty(display.previousItem)) {
         int target = display.slot;
         boolean slotFree =
             target >= 0 && target < size && isEmpty(slots.get(target));
         if (!slotFree) target = firstFreed;
+        for (int i = 0; target < 0 && i < Math.min(size, 36); i++) if (isEmpty(slots.get(i))) target = i;
         if (target >= 0) slots.set(target, display.previousItem);
+        else AuthCoreServer.LOGGER.warn(false, "No free slot for the item replaced by a map image");
       }
       forgetId(display.mapId);
       // A pending captcha must die with its map: an answer typed after the image is gone (or shown

@@ -306,9 +306,8 @@ public class User {
           "proxy",
           "hosting",
           "datacenter",
-          "tor",
+          " tor ", // the whole word: "Motor City Telecom" is an ordinary provider
           "cloud",
-          "network",
           "m247",
           "digitalocean",
           "hetzner",
@@ -318,7 +317,7 @@ public class User {
           "linode"
         };
 
-        String value = geo.get("org").getAsString().toLowerCase(Locale.ROOT);
+        String value = " " + geo.get("org").getAsString().toLowerCase(Locale.ROOT) + " ";
 
         for (String keyword : keywords) if (value.contains(keyword)) return true;
 
@@ -554,6 +553,21 @@ public class User {
     }
   }
 
+  /**
+   * Whether a login under this name from this address would evict an authenticated player. Vanilla
+   * disconnects a player with the same UUID during login, before the join checks can protect them,
+   * and an offline UUID proves nothing. The same address may reconnect after a client crash.
+   */
+  public static boolean sessionHeldElsewhere(String name, String ip) {
+    if (AuthCoreServer.config == null || ip == null
+        || !AuthCoreServer.config.session.authentication.blockDuplicateSession) return false;
+    User user = findCachedByLowerName(name);
+    ServerPlayer live = user == null ? null : user.player.get();
+    return live != null && user.isActive && user.isAuthenticated.get()
+        && in.potenfyr.authcore.compat.Compat.isOfflineUuid(name, live.getUUID())
+        && !in.potenfyr.authcore.network.ProxySupport.sameAddress(ip, live.getIpAddress());
+  }
+
   /** A failed or ambiguous lookup must never become a new registration or a save migration. */
   public static @Nullable User forJoin(String name, UUID id) throws SQLException {
     if (migrationBlockedGuard() || !Database.connect()) throw new SQLException("Storage unavailable");
@@ -562,18 +576,31 @@ public class User {
       User cached = findCachedByLowerName(name);
       if (byId != null && byId != cached) throw new SQLException("Identity conflict");
       if (cached != null && cached.isActive && cached.uuid.equals(id)) return cached;
+      // The row must already hold this server's own queued changes before it is compared or read.
+      if (cached != null) flushWrites(5_000L);
+      // While the database refuses writes, the cached account is newer than its row.
+      boolean unsaved = cached != null && PENDING_ROWS.containsKey(cached.uuid);
       try (var query = Database.connection.prepareStatement(
           "SELECT username, uuid FROM USERS WHERE LOWER(username) = LOWER(?) OR uuid = ? LIMIT 2")) {
         query.setString(1, name);
         query.setString(2, id.toString());
         try (var rows = query.executeQuery()) {
-          if (!rows.next()) return cached;
+          if (!rows.next()) {
+            if (cached == null || cached.isActive || unsaved || !cached.isRegistered.get()) return cached;
+            // Deleted by another server that shares this database.
+            cached.forget();
+            return null;
+          }
           if (!name.equalsIgnoreCase(rows.getString("username"))
               || (cached != null && !cached.uuid.toString().equalsIgnoreCase(rows.getString("uuid")))
               || rows.next()) throw new SQLException("Identity conflict");
         }
       }
-      if (cached != null) return cached;
+      if (cached != null) {
+        // Another server that shares this database may have changed the password or 2FA.
+        if (!cached.isActive && !unsaved) db.reload(cached);
+        return cached;
+      }
       User result = db.fetchByUsername(name.toLowerCase(Locale.ROOT));
       if (result == null) throw new SQLException("Account unreadable");
       return result;
@@ -628,6 +655,7 @@ public class User {
     in.potenfyr.authcore.network.RedisManager.removeSession(uuid);
     VerifiedLogin.replace(uuid, null);
     in.potenfyr.authcore.network.RedisManager.removeSso(uuid);
+    PENDING_ROWS.remove(uuid);
     lastAccess.remove(uuid);
     users.remove(uuid, this);
     uuid = joined;
@@ -694,7 +722,9 @@ public class User {
                 && json.has("status")
                 && "success".equalsIgnoreCase(json.get("status").getAsString())) {
               TaskScheduler.getInstance().setTimeout(() -> {
-                if (isActive && this.connection == connection) geoIpData = json;
+                if (!isActive || this.connection != connection) return;
+                geoIpData = json;
+                checkLateCountry();
               }, 0L);
               AuthCoreServer.LOGGER.debug(
                   false,
@@ -705,6 +735,24 @@ public class User {
                   json.get("org"));
             }
           });
+    }
+  }
+
+  /** The join checks run before an uncached GeoIP answer arrives, so the country block runs again. */
+  private void checkLateCountry() {
+    String found = country.get();
+    if (found == null || !isRegistered.get()) return;
+    var intelligence = AuthCoreServer.config.session.intelligence;
+    if (intelligence.enabled && intelligence.blockOnNewCountry
+        && StringUtils.isNotBlank(lastLoginCountry) && !lastLoginCountry.equalsIgnoreCase(found)) {
+      in.potenfyr.authcore.security.SecurityLog.log("BLOCKED_NEW_COUNTRY", username + " blocked from " + found);
+      if (AuthCoreServer.config.session.shadowBan.enabled)
+        connection.disconnect(in.potenfyr.authcore.compat.Compat.text(
+            AuthCoreServer.config.session.shadowBan.disconnectReason));
+      else kick(AuthCoreServer.messages.promptUserNewCountryLoginNotAllowed);
+    } else if (isAuthenticated.get()) {
+      lastLoginCountry = found;
+      deviceFingerprint = Security.DeviceFingerprint.compute(player.get().getIpAddress(), found);
     }
   }
 
@@ -910,6 +958,7 @@ public class User {
     if (this.isInLobby.get() || !isActive || player != this.player.get()) return;
 
     fingerprintDeadline = 0;
+    final int failedBefore = Math.max(loginAttempts, failedLoginStreak);
     this.loginAttempts = 0;
     this.failedLoginStreak = 0;
     this.failed2faAttempts = 0;
@@ -966,6 +1015,14 @@ public class User {
       this.update("Last-login IP refreshed");
     }
 
+    // Only a completed login makes an address, country or device a known one.
+    if (!passwordRecovery) {
+      this.lastLoginIp = player.getIpAddress();
+      String loginCountry = this.country.get();
+      if (loginCountry != null) this.lastLoginCountry = loginCountry;
+      this.deviceFingerprint = Security.DeviceFingerprint.compute(player.getIpAddress(), loginCountry);
+    }
+
     this.isInCombatPenalty = false;
     this.lastCombatDetectMs = 0;
 
@@ -1014,7 +1071,7 @@ public class User {
     // Single human verification: observe the player's behavior after login; only
     // challenge when it is clearly bot-like (ghost pattern / high risk). Genuine players
     // are never bothered. Centralized here so every login path is covered.
-    in.potenfyr.authcore.security.ActionCaptcha.onLogin(player);
+    in.potenfyr.authcore.security.ActionCaptcha.onLogin(player, failedBefore);
 
     // Optional third-party integrations (DiscordSRV link import etc.) - best-effort no-ops
     // when the mods are not installed.
@@ -1186,10 +1243,10 @@ public class User {
       DB_WRITER.submit(() -> {}).get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
     } catch (Exception timedOutOrShutdown) {
       if (timedOutOrShutdown instanceof InterruptedException) Thread.currentThread().interrupt();
-      // last resort: write what is left on this thread
-      for (UUID id : new java.util.ArrayList<>(PENDING_ROWS.keySet())) {
-        db.drain(id);
-      }
+    }
+    // Rows the writer could not store (timeout, shutdown or an earlier database error).
+    for (UUID id : new java.util.ArrayList<>(PENDING_ROWS.keySet())) {
+      db.drain(id);
     }
   }
 
@@ -1279,33 +1336,42 @@ public class User {
    *
    * @param reason description of the delete reason
    * @param delFromServer also remove the player entity from the running server
+   * @return false when the database kept the account
    */
-  public void delete(String reason, boolean delFromServer) {
+  public boolean delete(String reason, boolean delFromServer) {
     revokeSession();
     if (this.isInLobby.get()) this.lobby.unlock();
+    boolean removed = discard();
 
+    if (delFromServer && this.server.get() != null && this.player.get() != null)
+      this.server.get().getPlayerList().remove(this.player.get());
+    if (removed)
+      AuthCoreServer.LOGGER.debug(
+          true, "{} has been deleted from the database & caches for '{}'", this.username, reason);
+    return removed;
+  }
+
+  /** Removes the stored row and the cached copy without ending a session or telling other servers. */
+  public boolean discard() {
     // A queued write must never land AFTER the delete and resurrect the account.
     PENDING_ROWS.remove(this.uuid);
     flushWrites(5_000L);
+    PENDING_ROWS.remove(this.uuid); // a failed write in the flush queues itself again
+    forget();
+    boolean removed = db.remove(this);
+    // Account deletion must also purge the stored password hashes - leaving them behind would
+    // keep credential material for an account the admin (or the player) asked to delete.
+    db.deletePasswordHistory(this.uuid);
+    return removed;
+  }
 
+  private void forget() {
     // Remove every cache key pointing at this user - the canonical uuid plus any join-time uuid
     // alias created by connect() for a drifted (offline-mode) joining uuid. Leaving an alias
     // behind would keep a deleted account resolvable by the per-packet guards.
     User.users.entrySet().removeIf(e -> e.getValue() == this);
     if (this.lowerName != null) byLowerName.remove(this.lowerName, this);
-    db.remove(this);
-    // Account deletion must also purge the stored password hashes - leaving them behind would
-    // keep credential material for an account the admin (or the player) asked to delete.
-    db.deletePasswordHistory(this.uuid);
     lastAccess.remove(this.uuid);
-
-    if (delFromServer && this.server.get() != null && this.player.get() != null) {
-      this.server.get().getPlayerList().remove(this.player.get());
-      AuthCoreServer.LOGGER.debug(
-          true, "{}'s Data has been deleted from the Server for '{}'", this.username, reason);
-    } else
-      AuthCoreServer.LOGGER.debug(
-          true, "{} has been deleted from the database & caches for '{}'", this.username, reason);
   }
 
   /**
@@ -1338,19 +1404,24 @@ public class User {
   /** Database Manager for users. */
   private static class db {
 
-    /**
-     * Fetch user data with the help of username from database!
-     *
-     * @param username the username to fetch
-     * @return the user or null if not found
-     */
-    public static synchronized User fetch(String username) {
+    /** Copies the stored row into an account that is already cached. */
+    public static synchronized void reload(User user) throws SQLException {
+      try (PreparedStatement statement =
+          Database.connection.prepareStatement("SELECT * FROM USERS WHERE uuid = ?")) {
+        statement.setString(1, user.uuid.toString());
+        try (ResultSet rs = statement.executeQuery()) {
+          if (rs.next()) readColumns(user, rs);
+        }
+      }
+    }
+
+    /** Lookup by the stored UUID (lazy loading path). */
+    public static synchronized User fetchByUuid(UUID uuid) {
       try {
         if (!Database.connect()) return null;
-
         try (PreparedStatement statement =
-            Database.connection.prepareStatement("SELECT * FROM users WHERE username = ?")) {
-          statement.setString(1, username);
+            Database.connection.prepareStatement("SELECT * FROM USERS WHERE uuid = ?")) {
+          statement.setString(1, uuid.toString());
           try (ResultSet rs = statement.executeQuery()) {
             return rs.next() ? parse(rs) : null;
           }
@@ -1473,13 +1544,16 @@ public class User {
      *
      * @param user the user to insert
      */
-    public static void insert(User user) {
-      insertRow(Row.capture(user));
+    public static boolean insert(User user) {
+      return insertRow(Row.capture(user));
     }
 
     static synchronized void drain(UUID id) {
       Row latest = PENDING_ROWS.remove(id);
-      if (latest != null) insertRow(latest);
+      // Keep a row the database refused, unless a newer one is already queued.
+      if (latest != null && !insertRow(latest) && PENDING_ROWS.putIfAbsent(id, latest) == null)
+        java.util.concurrent.CompletableFuture.delayedExecutor(
+            30, java.util.concurrent.TimeUnit.SECONDS, DB_WRITER).execute(() -> drain(id));
     }
 
     // Serialize with drain so an older queued snapshot can never overwrite a committed password.
@@ -1492,12 +1566,12 @@ public class User {
     }
 
     /** Writes one captured row (the write-behind entry point). */
-    static synchronized void insertRow(Row user) {
-      if (user == null) return;
+    static synchronized boolean insertRow(Row user) {
+      if (user == null) return false;
       // Hold the JDBC monitor for the whole transaction: auto-commit is toggled on the shared
       // connection, so another thread's statements must never interleave with (or join) it.
       synchronized (Database.monitor()) {
-        insertLocked(user, null);
+        return insertLocked(user, null);
       }
     }
 
@@ -1614,9 +1688,9 @@ public class User {
      *
      * @param user the user to remove
      */
-    public static synchronized void remove(User user) {
+    public static synchronized boolean remove(User user) {
       try {
-        if (!Database.connect()) return;
+        if (!Database.connect()) return false;
 
         try (PreparedStatement statement =
             Database.connection.prepareStatement(
@@ -1628,8 +1702,10 @@ public class User {
         }
 
         AuthCoreServer.LOGGER.debug(true, "{} has been removed from the database!", user.username);
+        return true;
       } catch (SQLException err) {
         AuthCoreServer.LOGGER.error(null, "User's database is facing an error:", err);
+        return false;
       }
     }
 
@@ -1759,11 +1835,18 @@ public class User {
       // Listing or exporting accounts must not replace a live connection in the cache.
       User current = users.get(uuid);
       if (current != null) return current.uuid.equals(uuid) ? current : null;
-      String mode = rs.getString("mode");
-      boolean premium = mode != null && mode.equalsIgnoreCase("online-mode");
+      User user = new User(uuid, name, rs.getLong("userCreatedMs"), false, false);
+      readColumns(user, rs);
 
-      User user = new User(uuid, name, rs.getLong("userCreatedMs"), premium, false);
+      // Publish only after every column has been read. A failed read must leave no partial account.
+      User existing = users.putIfAbsent(uuid, user);
+      if (existing != null) return existing.uuid.equals(uuid) ? existing : null;
+      byLowerName.putIfAbsent(user.lowerName, user);
+      return user;
+    }
 
+    private static void readColumns(User user, ResultSet rs) throws SQLException {
+      user.isPremium = "online-mode".equalsIgnoreCase(rs.getString("mode"));
       user.ipAddress = rs.getString("ipAddress");
       user.registrationAddress = rs.getString("registrationAddress");
       user.password = rs.getString("password");
@@ -1777,12 +1860,6 @@ public class User {
       user.nickname = rs.getString("nickname");
       user.deviceFingerprint = rs.getString("deviceFingerprint");
       user.trustedUntilMs = rs.getLong("trustedUntilMs");
-
-      // Publish only after every column has been read. A failed read must leave no partial account.
-      User existing = users.putIfAbsent(uuid, user);
-      if (existing != null) return existing.uuid.equals(uuid) ? existing : null;
-      byLowerName.putIfAbsent(user.lowerName, user);
-      return user;
     }
 
     /**
@@ -1848,8 +1925,9 @@ public class User {
 
   /** Unlocks the account and clears the failure counter. Persists to the database. */
   public void unlock() {
-    if (this.lockUntilMs == 0) return;
+    if (this.lockUntilMs == 0 && this.kickCooldownUntilMs == 0 && this.lastKickedMs == 0) return;
     this.lockUntilMs = 0;
+    this.lastKickedMs = 0;
     this.loginAttempts = 0;
     this.failedLoginStreak = 0;
     this.failed2faAttempts = 0;
@@ -1937,10 +2015,18 @@ public class User {
     db.logLogin(user, ip, country, result, riskScore, premium);
   }
 
-  /** Inserts an already-populated user into the database (used by external imports). */
-  public static void importUser(User user) {
-    if (user == null) return;
-    db.insert(user);
+  /** Inserts an already-populated user (external imports). A failed insert leaves no account. */
+  public static boolean importUser(User user) {
+    if (user == null) return false;
+    if (db.insert(user)) return true;
+    user.forget();
+    return false;
+  }
+
+  /** Looks an account up by its stored UUID, in the cache first and then in the database. */
+  public static @Nullable User findByUuid(UUID uuid) {
+    User cached = uuid == null ? null : users.get(uuid);
+    return cached != null || uuid == null ? cached : db.fetchByUuid(uuid);
   }
 
   /** Fetches the recent login history for a user (public wrapper). */

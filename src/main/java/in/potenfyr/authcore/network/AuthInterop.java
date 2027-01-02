@@ -9,7 +9,8 @@ import net.minecraft.server.level.ServerPlayer;
  * (Mojang names). Broadcasts auth-state changes as lightweight plugin messages so a network can
  * coexist with a DIFFERENT authentication mod on the backend, or a proxy plugin can react to
  * logins. Channels: {@code authcore:auth} (custom Fabric) + {@code bungeecord:main} subchannel
- * {@code AuthCore}. Payload: {@code AUTH_CHANGED|<uuid>|<username>|<1|0>} (ASCII).
+ * {@code AuthCore} (both strings in {@code writeUTF} framing). Payload:
+ * {@code AUTH_CHANGED|<uuid>|<username>|<1|0>} (ASCII).
  * Best-effort: failures are silently skipped - gameplay is never affected.
  */
 public final class AuthInterop {
@@ -41,13 +42,16 @@ public final class AuthInterop {
 
     // BungeeCord plugin-messaging channel (proxy plugins), subchannel "AuthCore"
     if (cfg.bungeeChannel) {
-      byte[] sub = "AuthCore".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
-      byte[] data = new byte[sub.length + 1 + line.length()];
-      System.arraycopy(sub, 0, data, 0, sub.length);
-      data[sub.length] = 0;
-      System.arraycopy(
-          line.getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, data, sub.length + 1, line.length());
-      Compat.sendCustomPayload(player, "bungeecord:main", data);
+      // BungeeCord and Velocity read this channel with readUTF and drop the connection on any
+      // other framing.
+      var data = new java.io.ByteArrayOutputStream();
+      try (var out = new java.io.DataOutputStream(data)) {
+        out.writeUTF("AuthCore");
+        out.writeUTF(line);
+      } catch (java.io.IOException impossible) {
+        return;
+      }
+      Compat.sendCustomPayload(player, "bungeecord:main", data.toByteArray());
     }
   }
 

@@ -57,12 +57,107 @@ public class AuthCoreSecurityTests {
     testLoginModes();
     testPremiumIdentity();
     testItemUseCallbackResult();
+    testImportedHashParameters();
+    testIpv6FloodKeys();
+    testHoneypotRuleAppend();
+    testPanelScript();
 
     System.out.println();
     System.out.println("==============================================");
     System.out.println("  RESULT: " + passed + " passed, " + failed + " failed");
     System.out.println("==============================================");
     if (failed > 0) System.exit(1);
+  }
+
+  /** Imported hashes carry their own cost parameters; the right password must verify. */
+  private static void testImportedHashParameters() {
+    System.out.println("== Imported hash parameters ==");
+    var type = com.password4j.types.Argon2.I;
+    String salt = "0123456789abcdef";
+    String argon = com.password4j.Argon2Function.getInstance(65536, 2, 1, 32, type).hash("Pw1", salt).getResult();
+    String bcrypt = com.password4j.BcryptFunction.getInstance(com.password4j.types.Bcrypt.A, 10).hash("Pw1").getResult();
+    String scrypt = com.password4j.ScryptFunction.getInstance(4096, 8, 1, 64).hash("Pw1").getResult();
+    for (String hash : new String[] {argon, bcrypt, bcrypt.replace("$2a$", "$2y$"), scrypt}) {
+      String algorithm = hash == scrypt ? "scrypt" : Encrypter.inferImportedAlgorithm(hash);
+      check("imported " + algorithm + " accepts the right password", Encrypter.verify("Pw1", hash, algorithm));
+      check("imported " + algorithm + " rejects a wrong password", !Encrypter.verify("pw1", hash, algorithm));
+    }
+  }
+
+  /** One IPv6 client owns a whole /64 and must not rotate out of the login-flood block. */
+  private static void testIpv6FloodKeys() {
+    System.out.println("== IPv6 login flood ==");
+    int limit = in.potenfyr.authcore.AuthCoreServer.config.session.authIntelligence.loginFlood.maxFailuresPerIp;
+    for (int i = 1; i <= limit; i++)
+      in.potenfyr.authcore.security.AuthIntelligence.recordFailedPassword("v6", "2001:db8:7:7::" + i, "x" + i);
+    check("rotating inside a /64 is blocked",
+        in.potenfyr.authcore.security.AuthIntelligence.loginBlockRemainingMs("2001:db8:7:7::ffff") > 0);
+    check("another /64 is not blocked",
+        in.potenfyr.authcore.security.AuthIntelligence.loginBlockRemainingMs("2001:db8:7:8::1") == 0);
+  }
+
+  private static byte[] bungeePayload(String... parts) {
+    var bytes = new java.io.ByteArrayOutputStream();
+    try (var out = new java.io.DataOutputStream(bytes)) {
+      for (String part : parts) out.writeUTF(part);
+    } catch (java.io.IOException impossible) {
+      throw new java.io.UncheckedIOException(impossible);
+    }
+    return bytes.toByteArray();
+  }
+
+  /** A Java text block turns a single-backslash quote into a bare quote, which broke the script. */
+  private static void testPanelScript() {
+    System.out.println("== Panel script and SMTP ==");
+    try {
+      var page = in.potenfyr.authcore.network.WebPanel.class.getDeclaredField("PAGE");
+      page.setAccessible(true);
+      String html = (String) page.get(null);
+      check("panel buttons keep their escaped quotes",
+          html.contains("act(\\'' + p.uuid + '\\',\\'delete\\')") && !html.contains("act(''"));
+
+      var stuff = in.potenfyr.authcore.network.EmailSender.class.getDeclaredMethod("dotStuff", String.class);
+      stuff.setAccessible(true);
+      check("mail body uses CRLF and dot stuffing", "a\r\n..\r\nb".equals(stuff.invoke(null, "a\n.\nb")));
+      var expect = in.potenfyr.authcore.network.EmailSender.class
+          .getDeclaredMethod("expect", java.io.BufferedReader.class, int.class);
+      expect.setAccessible(true);
+      expect.invoke(null, new java.io.BufferedReader(new java.io.StringReader("250-SIZE\r\n250 OK\r\n")), 250);
+      boolean refused = false;
+      var reply = new java.io.BufferedReader(new java.io.StringReader("535 bad login\r\n250 OK\r\n"));
+      try {
+        expect.invoke(null, reply, 250);
+      } catch (java.lang.reflect.InvocationTargetException rejected) {
+        refused = rejected.getCause() instanceof java.io.IOException && "250 OK".equals(reply.readLine());
+      }
+      check("mail server error stops the dialogue at once", refused);
+    } catch (Exception err) {
+      check("panel and mail: " + err, false);
+    }
+  }
+
+  /** A hand-edited rules file without a final line break must keep its last rule. */
+  private static void testHoneypotRuleAppend() {
+    System.out.println("== Honeypot rule append ==");
+    var server = in.potenfyr.authcore.AuthCoreServer.config.session.security;
+    String previous = server.ipRulesFile;
+    try {
+      server.ipRulesFile = "honeypot-rules-test.conf";
+      var file = in.potenfyr.authcore.AuthCoreServer.configPath.resolve(server.ipRulesFile);
+      java.nio.file.Files.createDirectories(file.getParent());
+      java.nio.file.Files.writeString(file, "deny 203.0.113.9");
+      var ban = in.potenfyr.authcore.security.Honeypot.class.getDeclaredMethod("ban", String.class);
+      ban.setAccessible(true);
+      ban.invoke(null, "198.51.100.7");
+      check("existing rule survives", in.potenfyr.authcore.security.IpRules.isDenied("203.0.113.9"));
+      check("scanner is banned", in.potenfyr.authcore.security.IpRules.isDenied("198.51.100.7"));
+      java.nio.file.Files.delete(file);
+    } catch (Exception err) {
+      check("honeypot append: " + err, false);
+    } finally {
+      server.ipRulesFile = previous;
+      in.potenfyr.authcore.security.IpRules.load();
+    }
   }
 
   // ------------------------------------------------------------------
@@ -741,10 +836,12 @@ public class AuthCoreSecurityTests {
     System.out.println("== Proxy IP parsing ==");
     check(
         "bungeecord format parsed",
-        "203.0.113.5".equals(ProxySupport.parseForwardedIp("203.0.113.5\u0000uuid\u0000{}")));
+        "203.0.113.5".equals(ProxySupport.parseForwardedIp("play.example.com\u0000203.0.113.5\u0000uuid\u0000[]")));
     check(
         "ipv6 forwarded parsed",
-        "2001:db8::1".equals(ProxySupport.parseForwardedIp("2001:db8::1\u0000abc")));
+        "2001:db8::1".equals(ProxySupport.parseForwardedIp("localhost\u00002001:db8::1\u0000abc")));
+    check("forge marker after the host is not forwarding",
+        ProxySupport.parseForwardedIp("203.0.113.9\u0000FML3\u0000") == null);
     check("hostname rejected", ProxySupport.parseForwardedIp("localhost") == null);
     check("invalid octet rejected", ProxySupport.parseForwardedIp("256.1.1.1") == null);
     check("port suffix rejected", ProxySupport.parseForwardedIp("10.0.0.5:25565") == null);
@@ -762,21 +859,21 @@ public class AuthCoreSecurityTests {
     // A forwarded payload's IP must be a strict address: anything that would widen the
     // accepted set (hostnames, ports, zones, overlong strings) is rejected.
     check("forwarded payload with hostname rejected",
-        ProxySupport.parseForwardedIp("evil.example.com\u0000uuid\u0000{}") == null);
+        ProxySupport.parseForwardedIp("localhost\u0000evil.example.com\u0000uuid") == null);
     check("forwarded payload with port suffix rejected",
-        ProxySupport.parseForwardedIp("10.0.0.5:25565\u0000uuid") == null);
+        ProxySupport.parseForwardedIp("localhost\u000010.0.0.5:25565\u0000uuid") == null);
     check("forwarded ipv6 with zone id rejected",
-        ProxySupport.parseForwardedIp("fe80::1%eth0\u0000uuid") == null);
+        ProxySupport.parseForwardedIp("localhost\u0000fe80::1%eth0\u0000uuid") == null);
     check("forwarded overlong address rejected",
-        ProxySupport.parseForwardedIp("1.2.3.4.5.6.7.8.9.0.1.2.3.4.5.6\u0000uuid") == null);
+        ProxySupport.parseForwardedIp("localhost\u00001.2.3.4.5.6.7.8.9.0.1.2.3.4.5.6\u0000uuid") == null);
     check("forwarded payload with empty ip rejected",
-        ProxySupport.parseForwardedIp("\u0000uuid") == null);
+        ProxySupport.parseForwardedIp("localhost\u0000\u0000uuid") == null);
     check("valid forwarded ipv4 still accepted",
-        "203.0.113.5".equals(ProxySupport.parseForwardedIp("203.0.113.5\u0000uuid\u0000props")));
-    check("only the first NUL segment is used as ip",
-        ProxySupport.parseForwardedIp("203.0.113.5\u0000not-an-ip\u0000x") != null);
-    check("valid non-ip payload after NUL still parses (ip is first segment)",
-        "203.0.113.5".equals(ProxySupport.parseForwardedIp("203.0.113.5\u0000garbage-data")));
+        "203.0.113.5".equals(ProxySupport.parseForwardedIp("localhost\u0000203.0.113.5\u0000uuid\u0000props")));
+    check("the host segment is never used as ip",
+        ProxySupport.parseForwardedIp("203.0.113.5\u0000not-an-ip\u0000x") == null);
+    check("payload without a uuid segment rejected",
+        ProxySupport.parseForwardedIp("localhost\u0000203.0.113.5") == null);
   }
 
   private static void testTrustedProxySource() {
@@ -913,9 +1010,8 @@ public class AuthCoreSecurityTests {
     check("null payload rejected", !InteropMessages.handle("authcore:auth", null));
     check("empty payload rejected", !InteropMessages.handle("authcore:auth", new byte[0]));
 
-    // BungeeCord channel carries a NUL-separated subchannel prefix.
-    byte[] bungee = ("AuthCore\u0000AUTH_CHANGED|" + uuid + "|Player|1")
-        .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    // The BungeeCord channel is a sequence of writeUTF strings. Proxies read it with readUTF.
+    byte[] bungee = bungeePayload("AuthCore", "AUTH_CHANGED|" + uuid + "|Player|1");
     check("bungeecord subchannel parsed",
         InteropMessages.handle("bungeecord:main", bungee)
             && SessionCache.isAuthenticated(uuid.toString(), 60_000));
@@ -923,12 +1019,18 @@ public class AuthCoreSecurityTests {
         !InteropMessages.handle("bungeecord:main", payload));
     check("bungeecord wrong subchannel rejected",
         !InteropMessages.handle("bungeecord:main",
-            "OtherPlugin\u0000AUTH_CHANGED|".getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+            bungeePayload("Connect", "AUTH_CHANGED|" + uuid + "|Player|1")));
+    check("bungeecord truncated payload rejected",
+        !InteropMessages.handle("bungeecord:main", java.util.Arrays.copyOf(bungee, bungee.length - 4)));
 
     // Buffers can be NUL-padded; the parser must still see the message.
     byte[] padded = new byte[bungee.length + 3];
     System.arraycopy(bungee, 0, padded, 0, bungee.length);
     check("NUL-padded payload still parsed", InteropMessages.handle("bungeecord:main", padded));
+    java.util.UUID proxyId = java.util.UUID.randomUUID();
+    check("login is stored under the id the proxy knows",
+        InteropMessages.handle("authcore:auth", payload, proxyId)
+            && in.potenfyr.authcore.proxy.SessionCache.isAuthenticated(proxyId.toString(), 60_000));
 
     // SECURITY: only a canonical, well-formed uuid may reach the cache.
     UUID other = UUID.randomUUID();
@@ -954,7 +1056,7 @@ public class AuthCoreSecurityTests {
     // Logout on both channels clears the session again.
     check("logout on bungeecord channel clears the session",
         InteropMessages.handle("bungeecord:main",
-            ("AuthCore\u0000AUTH_CHANGED|" + uuid + "|Player|0").getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+            bungeePayload("AuthCore", "AUTH_CHANGED|" + uuid + "|Player|0"))
             && !SessionCache.isAuthenticated(uuid.toString(), 60_000));
   }
 

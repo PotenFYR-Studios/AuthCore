@@ -6,7 +6,7 @@ import in.potenfyr.authcore.AuthCoreServer;
  * Parses proxy IP forwarding payloads.
  *
  * <p>BungeeCord (and Velocity in legacy mode) deliver the real client IP inside the handshake
- * address field using NUL separators: {@code <real-ip>\u0000<uuid>\u0000<properties>}. AuthCore
+ * address field using NUL separators: {@code <host>\u0000<real-ip>\u0000<uuid>[\u0000<properties>]}. AuthCore
  * rewrites the connection address to the real IP so GeoIP, sessions, rate limits and login
  * intelligence all work behind a proxy network.
  */
@@ -17,7 +17,7 @@ public final class ProxySupport {
   /**
    * Extracts the forwarded real client IP from a handshake address string.
    *
-   * <p>ONLY the NUL-separated forwarding payload ({@code ip\0uuid\0properties}) is accepted.
+   * <p>ONLY the NUL-separated forwarding payload ({@code host\0ip\0uuid[\0properties]}) is accepted.
    * The old bare-IP fallback was a spoofing hole: the handshake address is CLIENT-CONTROLLED,
    * so a direct (unproxied) modified client could claim any IP and defeat rate limits, GeoIP,
    * login intelligence and IP rules. Real proxies (BungeeCord / Velocity legacy) always send
@@ -29,15 +29,9 @@ public final class ProxySupport {
   public static String parseForwardedIp(String handshakeAddress) {
     if (handshakeAddress == null || handshakeAddress.isBlank()) return null;
 
-    // BungeeCord / Velocity-legacy format: ip\0uuid\0properties
-    int nul = handshakeAddress.indexOf('\u0000');
-    if (nul > 0) {
-      String ip = handshakeAddress.substring(0, nul);
-      return isValidIp(ip) ? ip : null;
-    }
-
     // No NUL payload -> not proxied forwarding. Never trust a bare client-supplied address.
-    return null;
+    String[] parts = handshakeAddress.split("\u0000", -1);
+    return parts.length >= 3 && isValidIp(parts[1]) ? parts[1] : null;
   }
 
   /** Basic sanity check that a string looks like an IPv4/IPv6 address. */
@@ -72,7 +66,7 @@ public final class ProxySupport {
    * ({@code session.proxy-support.enabled = true} + {@code protocol = "velocity"}).
    *
    * <p>Under MODERN forwarding the handshake address is a random token, not a forwarded
-   * {@code ip\0uuid\0properties} payload - the identity and the real client IP arrive in a
+   * {@code host\0ip\0uuid} payload - the identity and the real client IP arrive in a
    * signed login-phase payload instead, which is handled by the proxy-forwarding mod
    * (FabricProxy-Lite / Proxy-Compatible-Forge), not by AuthCore. Reading the handshake there
    * would only ever produce spoof-attempt log noise.

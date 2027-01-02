@@ -21,7 +21,7 @@
 [![Minecraft Versions](https://img.shields.io/badge/Minecraft-1.16%20%E2%86%92%2026.4.1%20experimental-5865F2?style=flat-square&logo=minecraft&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-which-jar-do-i-need)
 [![Loaders](https://img.shields.io/badge/Loaders-Fabric%20%7C%20Forge%20%7C%20NeoForge%20%7C%20Velocity-f97316?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-multi-version--multi-loader-compatibility)
 [![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-b07219?style=flat-square&logo=openjdk&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#%E2%80%8D-building-from-source)
-[![Security Tests](https://img.shields.io/badge/Security%20Suite-428%20Checks-2ea043?style=flat-square&logo=shield&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-security-testing)
+[![Security Tests](https://img.shields.io/badge/Security%20Suite-459%20Checks-2ea043?style=flat-square&logo=shield&logoColor=white&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore#-security-testing)
 [![License: Apache-2.0 + Commons Clause](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Commons%20Clause-8b5cf6?style=flat-square&labelColor=1c1e26)](https://github.com/PotenFYR-Studios/AuthCore/blob/master/LICENSE)
 
 <p align="center">
@@ -121,6 +121,18 @@ The January 2 update replaces all 15 JARs in **1.0.3**. An earlier download can 
 | Staff access | LuckPerms receives live authentication contexts. Commands from players require an authenticated session for administration. Non-player sources must meet the configured vanilla permission level. |
 | Integrations | Optional Floodgate login, temporary Vanish during sign-in, observer-aware player lists, Carpet actor handling and an API for checking the active connection. |
 | Compatibility | Dedicated Java 25 builds for Minecraft 26.4 and 26.4.1 on Fabric, Forge and NeoForge. Command checks use the dispatcher signature for each build target. |
+
+### Security and reliability update (January 2, 2027)
+
+**Downloaded 1.0.3 before January 3, 2027? Download it again.** The JARs were replaced under the same version number. Compare your file with `SHA256SUMS` on the [release page](https://github.com/PotenFYR-Studios/AuthCore/releases/tag/v1.0.3). The [changelog](changelogs/changelog.md) has the full list.
+
+| Area | What changed |
+|---|---|
+| Account safety | With `block-duplicate-session`, a second login under the same name from another address can no longer disconnect a signed-in player. `/deop` on a player in limbo now sticks. |
+| Proxies | Legacy forwarding reads the player's real address, so IP rules and rate limits apply to it. The Velocity login gate now runs. **Update the backend and proxy JARs together**, because the plugin message format changed. |
+| Configuration | A broken file no longer resets the others, and a failed reload keeps the running settings. `password-rules.conf` is now applied. The 2FA setting also accepts `allow-totp-support`. |
+| Accounts and databases | Failed writes are retried. Servers sharing a database pick up password, 2FA and deletion changes when a player joins. PostgreSQL upgrades add missing columns. |
+| Web panel | The action buttons work again, and `/authcore reload` restarts the panel. |
 
 ## Login modes and account migration
 
@@ -414,7 +426,7 @@ flowchart TD
         Eligibility -->|Password or challenge required| PromptAuth["Restrict actions in the lobby and request credentials"]
         PromptAuth --> CaptchaCheck{"Risk Score Triggered?"}
         CaptchaCheck -->|High Risk| TaskCaptcha["Enforce Action Captcha\n(Sneak / Jump / Head Turn)"]
-        CaptchaCheck -->|Normal| CredentialCheck["Verify Hash (Argon2id/BCrypt/SCRAM)\nOr TOTP 2FA / Email OTP"]
+        CaptchaCheck -->|Normal| CredentialCheck["Verify Hash (Argon2id/BCrypt/SCrypt)\nOr TOTP 2FA / Email OTP"]
         TaskCaptcha --> CredentialCheck
     end
 
@@ -430,7 +442,7 @@ flowchart TD
 
 ## 🛡️ Detection Bypass Resistance
 
-AuthCore deploys a **7-layer defense-in-depth security stack** designed to make automated client bypasses, bot farm attacks, and credential stuffing attacks mathematically and practically infeasible:
+AuthCore deploys a **7-layer defense-in-depth security stack** that raises the cost of automated client bypasses, bot farms and credential stuffing:
 
 | Layer | Mechanism | Threat Vectors Mitigated |
 |:---:|:---|:---|
@@ -443,7 +455,7 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 | **7. Login Intelligence** | Device fingerprints, GeoIP country alerts, and strict 2FA attempt limits (5/min/IP) | Account takeovers, credential reuse, brute-force attacks |
 
 ### Security controls
-- **Fail-Closed Defaults**: Proxy authentication mandates Redis synchronization; an empty `trusted-proxies` list automatically turns off insecure proxy ingestion.
+- **Fail-closed defaults**: When the proxy login gate is on, it refuses players whose session it cannot confirm. An empty `trusted-proxies` list turns proxy support off.
 - **Account links** persist in the server database. No client keys or tokens are needed.
 - **Rate limits** track repeated requests and expire old entries.
 - **Lobby restrictions** apply at the packet and command dispatcher layers. Test both with your modpack.
@@ -463,7 +475,7 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 | `/account` | `/account set-mode online\|offline confirm` | Toggle player's authentication mode between automatic Mojang login and password login |
 | `/account` | `/account recover <email> [<code> <new-password>]` | Self-service password recovery via one-time SMTP email verification |
 | `/account` | `/account unregister confirm` | Permanently wipe account credentials (subject to server policies) |
-| `/discord` | `/discord link` · `/discord unlink` | Generate Discord account link code to synchronize with DiscordSRV or panel |
+| `/discord` | `/discord link` · `/discord unlink` | Generate Discord account link code to link the account through your Discord bot and the web panel API |
 
 ### Admin Commands
 
@@ -471,11 +483,11 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 
 | Command | Syntax & Usage | Purpose |
 |:---|:---|:---|
-| `/authcore reload` | `/authcore reload` | Hot-reload all split configuration blocks and locale files |
+| `/authcore reload` | `/authcore reload` | Reload every configuration and locale file and restart the web panel. If a file is broken, the running settings stay active. Login policy changes need a restart |
 | `/authcore validate` | `/authcore validate [premium\|hybrid\|proxy]` | Perform dry-run validation of configuration files and database connections |
 | `/authcore compat` | `/authcore compat` | Check loader and optional integration status, including LuckPerms, Floodgate, Vanish and Carpet |
-| `/authcore import` | `/authcore import authme <file>` | Import legacy AuthMe SQLite database (non-destructive; legacy hashes auto-upgrade on login) |
-| `/authcore whois` | `/authcore whois <player>` | Inspect detailed account state: UUID, registration date, 2FA status and last mode |
+| `/authcore import` | `/authcore import authme <file>` | Import accounts from an AuthMe SQLite file. The source file is not changed, and old hashes are upgraded on login |
+| `/authcore whois` | `/authcore whois <name\|uuid>` | Inspect detailed account state: UUID, registration date, 2FA status and last mode |
 | `/authcore history` | `/authcore history <player>` | Inspect player's recent 10 login attempts with calculated risk scores and GeoIP data |
 | `/authcore list` | `/authcore list players [page]` or `online-players`, `offline-players`, `sessions` | List accounts by mode or authenticated sessions, 20 per page |
 | `/authcore invite` | `/authcore invite <player>` | Approve one registration for the current connection for five minutes |
@@ -483,8 +495,9 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 | `/authcore set-password` | `/authcore set-password <player> <new>` *(alias: `resetpw`)* | Reset a password and end the session after the new credential is saved |
 | `/authcore set-mode` | `/authcore set-mode online\|offline <player> confirm` | Override an account's authentication mode |
 | `/authcore delete` | `/authcore delete player <player> confirm` | Delete an account and purge records from the database |
+| `/authcore network-ban` | `/authcore network-ban <name> [minutes]` · `/authcore network-unban <name>` | Ban a player on every server that shares the Redis instance. Requires Redis |
 | `/authcore set-spawn` | `/authcore set-spawn limbo <x> <y> <z>` | Set exact world coordinates for the unauthenticated limbo lobby |
-| `/authcore backup` | `/authcore backup` · `export` | Create a SQLite snapshot or export user metadata as JSON. The JSON omits credentials and cannot restore a login database |
+| `/authcore backup` | `/authcore backup` · `export` | Create a SQLite snapshot or export the metadata of every account as JSON. The JSON omits credentials and cannot restore a login database |
 | `/authcore maintenance` | `/authcore maintenance on\|off` | Toggle maintenance mode to restrict server access to administrators |
 | `/authcore map-image` | `map-image show\|clear <player>` · `map-image qr <player> <text>` · `map-image captcha <player>` · `map-image captcha-verify <player> <code>` | Give a player a map showing a rendered 128x128 image (test pattern, a generated QR code, or a captcha code) and take it back; cleanup is automatic on logout/crash. Enabled by default (`lobby.map-image`) |
 | `/authcore simulate` | `/authcore simulate` | Run the built-in self-test / simulation suite inside the live server (21 checks: hashing, live DB, landing geometry, landing clearance, restore health clamp, session flow, proxy gate, SRG runtime, bounded caches, map rendering, map give/take lifecycle, map content/QR/captcha, crash-snapshot serialization). **Owner-only and disabled by default** (`commands.admin.simulate`) |
@@ -501,8 +514,8 @@ AuthCore stores separate configuration files in `config/authcore/`. Keep the dir
 | `session.conf` | Session & Security | [Login rules](#login-modes-and-account-migration), `timeout-ms`, account locking, SSO, web panel, SMTP, ClientGuard |
 | `lobby.conf` | Limbo Lobby & Captcha | Limbo restrictions, timeouts, action captcha tuning, anti-vibration intervals |
 | `password-rules.conf` | Password Rules | Minimum length, required character classes, hashing algorithm (Argon2id/BCrypt) |
-| `commands.conf` | Command Permissions | Command LuckPerms permission nodes, aliases, and OP level overrides |
-| `database.conf` | Database Storage | SQLite, MySQL, PostgreSQL, and Redis connection strings & pool sizing |
+| `commands.conf` | Command Permissions | Command LuckPerms permission nodes and OP level overrides |
+| `database.conf` | Database Storage | SQLite, MySQL, PostgreSQL and Redis connection settings |
 | `ip-rules.conf` | CIDR IP Rules | One `allow`/`deny` rule per line - exact IPv4/IPv6 addresses or CIDR ranges (first match wins) |
 | `messages.conf` or `messages-<lang>.conf` | Localization | [Login denials](#customizing-disconnect-messages), titles, action bars and chat text |
 
@@ -541,7 +554,9 @@ session {
     web-panel {
         enabled = false       # REST administration dashboard (token mandatory)
         host = "127.0.0.1"
-        port = 25570          # HTTPS (optional, self-signed) on 25571
+        https-enabled = true  # Default: HTTPS with a self-signed certificate
+        https-port = 25571
+        port = 25570          # Used only when https-enabled = false
         token = "CHANGE_ME"   # Generate via: openssl rand -hex 16
     }
 
@@ -580,7 +595,7 @@ All features in AuthCore are **modular and optional**. Zero setup is required fo
 | Feature | Configuration Block | Rationale & Protection | Quick Setup Command / Key |
 |:---|:---|:---|:---|
 | **Human Action Captcha** | `lobby.captcha` | Challenges suspicious joins with movement tasks such as sneaking, jumping or looking around | `lobby { captcha { enabled = true } }` |
-| **2FA / MFA (TOTP & Email)** | `session.authentication` | Shields high-value staff and player accounts from stolen/leaked passwords | `session { authentication { allow-totp-support = true } }` |
+| **2FA / MFA (TOTP & Email)** | `session.authentication` | Shields high-value staff and player accounts from stolen/leaked passwords | `session { authentication { allow-t-o-t-p-support = true } }` (see the note below) |
 | **Account Lock & Brute-Force** | `session.account-lock` | Halts dictionary attacks by temporarily locking accounts after repeated bad passwords | `session { account-lock { enabled = true } }` |
 | **Linked sign-in** | `session.online-players` | Remember a verified profile after password login | `session { online-players = password-less }` |
 | **ClientGuard Risk Engine** | `session.client-guard` | Detects macro injection, ghost clients, and packet floods using 0-100 risk scores | `session { client-guard { enabled = true } }` |
@@ -597,10 +612,13 @@ All features in AuthCore are **modular and optional**. Zero setup is required fo
 | **Proxy Forwarding** | `session.proxy-support` | Unpacks the real client IP from BungeeCord / Velocity-legacy forwarding payloads, with trusted-source validation | `session { proxy-support { enabled = true; protocol = "auto"; trusted-proxies = ["10.0.0.5"] } }` |
 | **Maintenance Mode** | `session.maintenance` | Restricts player access to administrators during database upgrades or server updates | `/authcore maintenance on` |
 | **Automatic Whitelist** | `session.auto-whitelist` | Automatically whitelists players on the native vanilla whitelist once registered | `session { auto-whitelist { enabled = true } }` |
-| **Shadow-Ban** | `session.shadow-ban` | Silently isolates malicious actors without alerting them to detection | `session { shadow-ban { enabled = true } }` |
+| **Shadow-Ban** | `session.shadow-ban` | Shows a generic disconnect reason for IP rule, network ban and new-country blocks, so the player does not learn why | `session { shadow-ban { enabled = true } }` |
 | **Automated Backups** | `session.backup` | Periodically captures atomic backups of user credentials and database tables | `session { backup { interval-hours = 24; keep = 10 } }` |
-| **Discord Linking** | `session.discord-link` | Associates Minecraft profiles with Discord IDs for community role verification | `session { discord-link { enabled = true } }` |
+| **Discord Linking** | No setting, needs Redis | A player runs `/discord link` and gives the code to your Discord bot, which completes the link through the web panel API | `/discord link` · `/discord unlink` |
 | **Webhooks & Email Alerts** | `session.security` | Transmits real-time security alerts to Discord channels or admin inboxes | `session { security { webhook-url = "https://..." } }` |
+
+> [!WARNING]
+> **Check your 2FA setting.** 1.0.3 JARs downloaded before January 3, 2027 only read the spelling they generate, `allow-t-o-t-p-support`. Earlier versions of this page named `allow-totp-support`, which those JARs ignore without a message. The startup summary shows `2FA (TOTP) : ENABLED` when it is on. The current JARs accept both spellings.
 
 ---
 
@@ -624,13 +642,15 @@ AuthCore ships with **7 languages**: English is built in, plus 6 bundled communi
 
 AuthCore natively supports Minecraft proxy architectures, whether deployed as a backend mod or directly on the proxy:
 
-- **Universal IP Forwarding**: Automatically parses BungeeCord and Velocity-legacy (`ip\0uuid\0properties`) handshake payloads. The authentic remote IP address is immediately applied to GeoIP lookup, session validation, rate limiting, and login intelligence. Forwarded data is only accepted from an address in `trusted-proxies` (an empty list rejects every forwarded claim), because the handshake address is client-controlled.
+- **Universal IP Forwarding**: Automatically parses BungeeCord and Velocity-legacy (`host\0ip\0uuid\0properties`) handshake payloads. The authentic remote IP address is immediately applied to GeoIP lookup, session validation, rate limiting, and login intelligence. Forwarded data is only accepted from an address in `trusted-proxies` (an empty list rejects every forwarded claim), because the handshake address is client-controlled.
 - **Velocity Modern Forwarding**: not performed by AuthCore - pair it with FabricProxy-Lite (Fabric) or Proxy-Compatible-Forge (Forge/NeoForge), or use Velocity legacy (bungeecord) forwarding, which AuthCore reads natively. Setting `protocol = "velocity"` logs one startup notice so the gap is visible.
 - **Cross-Mod Interop Channel (`authcore:auth`)**: Emits `AUTH_CHANGED|<uuid>|<username>|<1|0>` network packets on every 1.16-26.x loader, allowing AuthCore to run alongside foreign backend auth plugins.
 - **Proxy Session Bridge (BungeeCord + Velocity)**: The bundled proxy plugin registers `authcore:auth` and `bungeecord:main` (subchannel `AuthCore`), consumes client-sent messages on them so they can never be spoofed or forwarded, and only accepts a well-formed `AUTH_CHANGED` with a canonical UUID.
 - **Redis SSO** requires the same verified identity, address and shared account data on each backend. Explicit password policies and second-factor checks take precedence.
-- **Fail-Closed Proxy Enforcement**: Direct connections bypassing the proxy are rejected outright when proxy support is active.
-- **Blocking Unauthenticated Transfers**: Off by default. Turn it on in `authcore-proxy.properties`, in the proxy plugin's data folder:
+- **Protect the backend port**: AuthCore ignores forwarded data from untrusted addresses, but it does not refuse direct connections. Use a firewall so that only the proxy can reach the backend.
+- **Player IDs**: AuthCore reads only the address from legacy forwarding, not the player UUID. If the proxy verifies Minecraft accounts, use modern forwarding with one of the mods above to keep the real UUIDs on the backend.
+- **Update both sides together**: Use the same AuthCore build on the proxy and every backend.
+- **Blocking Unauthenticated Transfers**: Off by default. Turn it on in `config/authcore-proxy.properties`, in the directory the proxy starts from, and restart the proxy:
 
 ```properties
 # Players must log in before switching servers
@@ -642,7 +662,7 @@ auth-server=lobby
 ```
 
 > [!NOTE]
-> **Custom Redis writers:** the proxy only accepts session records in AuthCore's own format, `<8 hex digits of the server ID>:<player name>`, for example `deadbeef:Steve`. Anything else counts as not logged in.
+> **Custom Redis writers:** the proxy only accepts session records in AuthCore's own format, `<8 hex digits of the server ID>:<player name>`, for example `deadbeef:Steve`. Anything else counts as not logged in. Keys expire after three minutes, and AuthCore refreshes them every minute while the player is online.
 
 ---
 
@@ -758,9 +778,11 @@ NeoForge 26.4.1.7-beta and 26.4.1.9-beta can disconnect vanilla clients during c
 
 ## 🧪 Security Testing
 
-The January 2 release passed **428 security and logic checks** and **175 migration and localization checks** on 26.3 Fabric. The [test harness](test/README.md) also covers credential privacy, session state and permission mapping.
+The current release passes **459 security and logic checks** and **215 migration and localization checks** on 1.21.11 Fabric. The [test harness](test/README.md) also covers credential privacy, session state and permission mapping.
 
-All [100 local server combinations](test/verified-1.0.3.csv) passed 21 simulation checks each, registration, three matching fingerprint returns, password challenges after changing settings or brand, post-disconnect memory checks and clean shutdown. These tests used synthetic offline clients. They did not test live Microsoft sign-in or long-term memory stability.
+For the first January 2 build, all [100 local server combinations](test/verified-1.0.3.csv) passed 21 simulation checks each, registration, three matching fingerprint returns, password challenges after changing settings or brand, post-disconnect memory checks and clean shutdown. These tests used synthetic offline clients. They did not test live Microsoft sign-in or long-term memory stability.
+
+The current build with the audit fixes ran on the same 100 server combinations in Docker on January 2, 2027. Every server started without AuthCore errors and passed the admin command, web panel, honeypot and 21 simulation checks. This run used no game client, so it did not repeat the registration and fingerprint tests. The fixes were also checked against PostgreSQL 16 and Redis 7. Live Velocity 3.5.1, Velocity 4.4.2 and BungeeCord proxies passed login gate, address forwarding and server switch checks with Fabric 1.20.1 or 1.20.4 backends and offline accounts. Proxies that verify Microsoft accounts have not been tested with them.
 
 ```bash
 # Select a JDK for the target. These examples use Java 25.
@@ -799,7 +821,7 @@ test/docker/run-tests.sh --all
 test/docker/run-tests.sh --groups 1.16-1.18 --java 17
 test/docker/run-tests.sh --groups 1.20.2-1.21 --java 21
 test/docker/run-tests.sh --groups 26.1-26.3 --java 25
-test/docker/run-tests.sh --loaders forge --all      # all 33 Forge versions
+test/docker/run-tests.sh --loaders forge --all      # all 34 Forge versions
 ```
 
 Each automated test validates:
@@ -866,7 +888,7 @@ No. AuthCore operates 100% server-side. Players connect using vanilla Minecraft 
 - [x] **Multi-Factor Authentication**: TOTP authenticator apps, backup recovery codes, and one-time SMTP email verification.
 - [x] **Anti-Abuse Engine**: Brute-force lockouts, dynamic action captchas, CIDR IP filters, and shadow-bans.
 - [x] **Enterprise Storage**: High-performance SQLite (WAL), MySQL, PostgreSQL, and Redis SSO event buses.
-- [x] **Browser Web Panel**: Token-authenticated REST administration interface with live metrics.
+- [x] **Browser Web Panel**: Token-authenticated REST administration interface with live server status.
 - [x] **Proxy Parity**: Legacy BungeeCord / Velocity forwarding with trusted-source validation, a working `AUTH_CHANGED` proxy bridge on both proxies, and fail-closed enforcement.
 - [x] **Automated tests** cover security, migrations, credential privacy, in-server simulation and the [loader matrix](test/README.md#matrix).
 - [x] **Split Configuration Architecture**: Separate domain configs (`lobby.conf`, `session.conf`, `database.conf`) with automatic legacy migration.

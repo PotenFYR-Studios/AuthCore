@@ -59,10 +59,12 @@ abstract class ServerPlayNetworkHandlerChatMixin {
   private void authCore$onChatPacket(
       net.minecraft.network.protocol.game.ServerboundChatPacket packet, CallbackInfo ci) {
 
-    // On 1.16-1.18.2 commands are chat packets starting with "/". Let them through - the
-    // command dispatcher enforces the lobby whitelist (auth commands remain usable).
+    /*? if < 1.19 {*/
+    /*// Commands are chat packets starting with "/" here. Let them through - the command dispatcher
+    // enforces the lobby whitelist. Since 1.19 such a packet is ordinary chat.
     String message = readChatMessage(packet);
     if (message != null && message.startsWith("/")) return;
+    *//*?}*/
 
     restrictChat(ci);
   }

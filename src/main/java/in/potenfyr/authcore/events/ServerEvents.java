@@ -255,6 +255,11 @@ public class ServerEvents {
       connection.disconnect(in.potenfyr.authcore.compat.Compat.text("Account lookup failed. Contact the server operator."));
       return;
     }
+    // Someone who joined and never registered must not reserve the name for its real owner. The
+    // spelling decides the offline UUID, so both differ and every check below would reject them.
+    if (user != null && !user.isActive && !user.isRegistered.get() && !user.isPremium
+        && !user.premiumDowngradePending && user.lockUntilMs == 0 && !username.equals(user.username) && !uuid.equals(user.uuid)
+        && user.discard()) user = null;
     boolean brandNew = false;
 
     // Consume THIS connection's server-side verification marker exactly once (see
@@ -697,7 +702,6 @@ public class ServerEvents {
             "**" + username + "** logged in from a different network/device fingerprint.",
             0xE74C3C);
       }
-      user.deviceFingerprint = fingerprint;
 
       // Email login alert (SMTP) for new IP / new country logins
       if ((newIp || newCountry)
@@ -716,10 +720,8 @@ public class ServerEvents {
         SecurityLog.log("EMAIL_ALERT", "login alert sent for " + username);
       }
 
-      // Remember the login origin for the next intelligence pass
-      user.lastLoginIp = player.getIpAddress();
-      if (country != null) user.lastLoginCountry = country;
-      user.update("Login intelligence");
+      // finishLogin records the new origin. Doing it here would let a stranger who never logs in
+      // make their own address the known one.
     }
 
     // Kick cooldown: the later of the plain kick cooldown and the progressive brute-force
@@ -751,7 +753,8 @@ public class ServerEvents {
         && AuthCoreServer.config.lobby.maxLobbyUsers <= Lobby.users.size()) {
 
       AuthCoreServer.LOGGER.login("{} | lobby full | check max-lobby-users", username);
-      user.kick(AuthCoreServer.messages.promptUserMaxLobbyUsersReached);
+      // Not user.kick(): that would start the rejoin cooldown for a player who did nothing wrong.
+      AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserMaxLobbyUsersReached);
       return;
     }
 
@@ -801,7 +804,11 @@ public class ServerEvents {
             "LIMBO_CRASH_RECOVERY",
             username + " pre-limbo state restored after an unclean shutdown");
       try {
-        java.nio.file.Files.deleteIfExists(snapshot);
+        // Keep a snapshot that could not be restored: it is the only copy of the player's items.
+        if (restored) java.nio.file.Files.deleteIfExists(snapshot);
+        else java.nio.file.Files.move(snapshot,
+            snapshot.resolveSibling(snapshot.getFileName() + ".bad"),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
       } catch (java.io.IOException ignored) {
         // cleanup is best-effort
       }
@@ -898,7 +905,9 @@ public class ServerEvents {
       in.potenfyr.authcore.integration.ModIntegrations.onLeave(player.getUUID());
 
       // Drop the per-join premium-verification marker (vanilla Mojang session authentication).
-      in.potenfyr.authcore.AuthCoreServer.clearPremiumVerified(player.getUUID());
+      // Only this connection's own marker: a reconnect may already have stored a new one.
+      in.potenfyr.authcore.AuthCoreServer.consumePremiumVerified(
+          player.getUUID(), in.potenfyr.authcore.compat.Compat.networkConnection(connection));
     }
 
     // Packet sequence tracking cleanup - keyed by CONNECTION, always safe to run.
@@ -940,6 +949,7 @@ public class ServerEvents {
       if (staleTeardown) return;
 
       user.isActive = false;
+      in.potenfyr.authcore.network.RedisManager.releaseSession(user.uuid);
       // The password proof belongs to this connection only (and must not pin it in memory).
       user.passwordProvenOn = null;
 

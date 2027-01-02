@@ -85,8 +85,10 @@ public final class ActionCaptcha {
    * Called on every successful login/register (centralized in User.login so every path -
    * command login/register, premium auto-login, session resume, deferred premium
    * verification, SSO - is covered). Starts the observation window; no challenge yet.
+   *
+   * @param failedAttempts failures before this login (User.login has already reset the counters)
    */
-  public static void onLogin(ServerPlayer player) {
+  public static void onLogin(ServerPlayer player, int failedAttempts) {
     User user = User.getUser(player);
     if (user == null || player == null) return;
     Config.Lobby.CaptchaConfig cfg = config();
@@ -106,7 +108,7 @@ public final class ActionCaptcha {
               if (current == null) return;
               User currentUser = User.getUser(uuid);
               if (currentUser == null) return;
-              evaluate(current, currentUser);
+              evaluate(current, currentUser, failedAttempts);
             },
             Math.max(5, cfg.observationWindowSec) * 1000L);
   }
@@ -137,7 +139,7 @@ public final class ActionCaptcha {
    * credentials. The score is a weighted sum of bot signals minus trust signals; the player is
    * challenged only when the total reaches the configured threshold.
    */
-  private static void evaluate(ServerPlayer player, User user) {
+  private static void evaluate(ServerPlayer player, User user, int failedAttempts) {
     if (player == null || user == null || !user.isActive) return;
     if (user.player.get() != player) return; // reconnected since
     Config.Lobby.CaptchaConfig cfg = config();
@@ -204,10 +206,10 @@ public final class ActionCaptcha {
     }
 
     // 4. Guess-then-success: succeeded after 2+ failed attempts this session.
-    if (user.loginAttempts >= 2) {
+    if (failedAttempts >= 2) {
       score += cfg.failedAttemptScore;
       breakdown.append("failedAttempts+").append(cfg.failedAttemptScore)
-          .append(" (").append(user.loginAttempts).append(" attempts) ");
+          .append(" (").append(failedAttempts).append(" attempts) ");
     } else {
       breakdown.append("failedAttempts0 ");
     }
@@ -235,9 +237,10 @@ public final class ActionCaptcha {
 
     // 7. Fast rejoin: disconnected and came back within seconds (reconnect-bot loop).
     Long lastLeave = LAST_LEAVE.get(player.getUUID());
-    if (cfg.fastRejoinSec > 0 && lastLeave != null) {
-      long sinceLeave = System.currentTimeMillis() - lastLeave;
-      if (sinceLeave < cfg.fastRejoinSec * 1000L) {
+    if (cfg.fastRejoinSec > 0 && lastLeave != null && p != null) {
+      // Measured at the join: by evaluation time the observation window alone exceeds the limit.
+      long sinceLeave = p.joinMs - lastLeave;
+      if (sinceLeave >= 0 && sinceLeave < cfg.fastRejoinSec * 1000L) {
         score += 20;
         breakdown.append("fastRejoin+20 (").append(sinceLeave / 1000L).append("s) ");
       } else {

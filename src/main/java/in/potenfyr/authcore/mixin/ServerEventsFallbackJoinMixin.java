@@ -54,8 +54,11 @@ abstract class ServerEventsFallbackJoinMixin {
     try {
       if (player.connection != null)
         ServerEvents.onPlayerJoin(player.connection);
-    } catch (RuntimeException ignored) {
-      // fallback hooks are best-effort
+    } catch (RuntimeException | LinkageError err) {
+      // The player is already in the world here. Without the limbo they would be unguarded.
+      in.potenfyr.authcore.AuthCoreServer.LOGGER.error(false, "Join handling failed, disconnecting the player:", err);
+      player.connection.disconnect(
+          in.potenfyr.authcore.compat.Compat.text("Login could not be prepared. Contact the server operator."));
     }
   }
 }

@@ -127,10 +127,6 @@ public final class Encrypter {
   public static boolean verify(String password, String storedHash, String algorithm) {
     if (storedHash == null || password == null || storedHash.isEmpty()) return false;
 
-    // Match V1 imports by their encoded format, including rows with older provider labels.
-    if (storedHash.startsWith("$argon2i$v=19$m=65536,t=10,p=1$"))
-      return tryVerify(password, storedHash, "argon2i");
-
     // Try the declared algorithm first (self-contained hashes).
     if (tryVerify(password, storedHash, algorithm)) return true;
 
@@ -162,10 +158,12 @@ public final class Encrypter {
       if ("pbkdf2".equals(algo)) return pbkdf2Verify(password, storedHash);
 
       return switch (algo) {
-        case "argon2i" -> Argon2Function.getInstance(65536, 10, 1, 32, Argon2.I).check(password, storedHash);
-        case "argon2" -> ARGON2.check(password, storedHash);
-        case "bcrypt" -> BCRYPT.check(password, storedHash);
-        case "scrypt" -> SCRYPT.check(password, storedHash);
+        // Cost parameters come from the hash: imported accounts use other ones than ours, and a
+        // fixed instance rejects their correct password.
+        case "argon2", "argon2i" ->
+            Argon2Function.getInstanceFromHash(storedHash).check(password, storedHash);
+        case "bcrypt" -> BcryptFunction.getInstanceFromHash(storedHash).check(password, storedHash);
+        case "scrypt" -> ScryptFunction.getInstanceFromHash(storedHash).check(password, storedHash);
         case "sha-256" -> SHA256.check(password, storedHash);
         case "sha-512" -> SHA512.check(password, storedHash);
         case "md5" -> MD5.check(password, storedHash);

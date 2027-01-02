@@ -206,6 +206,8 @@ public class AuthCoreMigrationTest {
         !Files.readString(dir.resolve("messages.conf"))
             .contains("Password must contain between %1$d - %2$d uppercase letter!\"\n            }"));
 
+    testConfigFiles(dir);
+
     System.out.println();
     System.out.println(
         "MIGRATION TEST RESULT: " + passed + " passed, " + failed + " failed");
@@ -349,6 +351,8 @@ public class AuthCoreMigrationTest {
       farm.blockExcess = true;
       farm.exemptIps.add("2001:db8::/32");
       check("CIDR exemption", second.allowRegistrationAddress("2001:db8::1"));
+      testSharedDatabase(sql, hash);
+      testAuthMeImport(hash);
     } finally {
       Database.connection = null;
     }
@@ -371,6 +375,75 @@ public class AuthCoreMigrationTest {
     }
     Files.delete(source);
     Files.delete(export);
+  }
+
+  /** Several servers can share one database, so a cached account must follow the stored row. */
+  private static void testSharedDatabase(java.sql.Statement sql, String hash) throws Exception {
+    UUID id = UUID.randomUUID();
+    User user = new User(id, "Shared", 1L, false);
+    user.password = hash;
+    user.passwordEncryption = "bcrypt";
+    check("shared account stored", User.importUser(user));
+    user.failedLoginStreak = 3;
+    sql.execute("UPDATE USERS SET password='changed', authSecret='totp' WHERE uuid='" + id + "'");
+    User joined = User.forJoin("Shared", id);
+    check("password and 2FA changed elsewhere are used", joined == user
+        && "changed".equals(user.password) && "totp".equals(user.authSecret) && user.failedLoginStreak == 3);
+    sql.execute("DELETE FROM USERS WHERE uuid='" + id + "'");
+    check("account deleted elsewhere is gone", User.forJoin("Shared", id) == null && User.getUser(id) == null);
+
+    sql.execute("CREATE TRIGGER failImport BEFORE INSERT ON USERS BEGIN SELECT RAISE(ABORT,'test'); END");
+    check("failed insert leaves no account",
+        !User.importUser(new User(id, "Shared", 1L, false)) && User.getUser(id) == null);
+    sql.execute("DROP TRIGGER failImport");
+  }
+
+  private static void testAuthMeImport(String hash) throws Exception {
+    Path file = Files.createTempFile("authme", ".db");
+    try (var db = DriverManager.getConnection("jdbc:sqlite:" + file); var sql = db.createStatement()) {
+      // The column set of a current AuthMe release.
+      sql.execute("CREATE TABLE authme(id INTEGER PRIMARY KEY, username TEXT, realname TEXT, password TEXT,"
+          + " email TEXT DEFAULT 'your@email.com', regdate INTEGER, totp TEXT)");
+      sql.execute("INSERT INTO authme(username, realname, password, regdate, totp) VALUES"
+          + " ('steve','Steve','" + hash + "',1700000000000,'SECRET'),"
+          + " ('plain','Player','" + hash + "',0,NULL), ('bad name','bad name','" + hash + "',0,NULL)");
+    }
+    var result = in.potenfyr.authcore.util.AuthMeImporter.importSqlite(file);
+    check("AuthMe import: " + result + " " + result.error,
+        result.error == null && result.imported == 2 && result.skippedInvalid == 1 && result.withoutTotp == 1);
+    User steve = User.getUserByUsername("steve");
+    check("AuthMe name keeps its spelling and UUID", steve != null && "Steve".equals(steve.username)
+        && steve.uuid.equals(UUID.nameUUIDFromBytes("OfflinePlayer:Steve".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+        && steve.email == null && steve.registeredAtMs == 1700000000000L);
+    check("AuthMe placeholder spelling ignored", "plain".equals(User.getUserByUsername("plain").username));
+    Files.delete(file);
+  }
+
+  /** A mistake in one file must never reset or overwrite the others. */
+  private static void testConfigFiles(Path dir) throws Exception {
+    Path rules = dir.resolve("password-rules.conf");
+    Files.writeString(rules, "password-rules { history-size = 9 }\n");
+    HoconConf.initialize();
+    check("password-rules.conf is applied", AuthCoreServer.config.passwordRules.historySize == 9);
+    check("password-rules.conf is kept on save", Files.readString(rules).contains("history-size=9"));
+
+    Path session = dir.resolve("session.conf");
+    String valid = Files.readString(session);
+    String wrong = "session { timeout-ms = abc }\n";
+    Files.writeString(session, wrong);
+    HoconConf.initialize();
+    HoconConf.saveConfig();
+    check("a wrong value type overwrites nothing",
+        wrong.equals(Files.readString(session)) && Files.readString(rules).contains("history-size=9"));
+    check("a failed reload keeps the running settings", AuthCoreServer.config.passwordRules.historySize == 9);
+
+    Files.writeString(session, "session { timeout-ms = \n");
+    HoconConf.initialize();
+    check("a syntax error keeps the running settings", AuthCoreServer.config.passwordRules.historySize == 9);
+    Files.writeString(session, valid);
+    HoconConf.initialize();
+    HoconConf.saveConfig();
+    check("a repaired file loads again", Files.readString(session).contains("timeout-ms"));
   }
 
   private static int passed = 0;
@@ -468,6 +541,12 @@ public class AuthCoreMigrationTest {
     HoconConf.loadConfig();
     check("migration survives restart", AuthCoreServer.config.session.mixedLogin()
         && AuthCoreServer.config.session.mojangAuth.equals(java.util.List.of("none", "profile")));
+    Files.writeString(file, "session { authentication { allow-totp-support=true } }");
+    HoconConf.loadConfig();
+    check("documented 2FA key turns 2FA on", AuthCoreServer.config.session.authentication.allowTOTPSupport);
+    HoconConf.saveConfig();
+    HoconConf.loadConfig();
+    check("2FA stays on after the file is saved", AuthCoreServer.config.session.authentication.allowTOTPSupport);
     Files.writeString(file, "session { online-players=enable, offline-players=enable }");
     HoconConf.loadConfig();
     check("old enable never opts into indefinite trust", "password".equals(AuthCoreServer.config.session.onlinePlayers)
