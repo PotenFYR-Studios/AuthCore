@@ -304,7 +304,7 @@ public class Login {
       upgradeHashIfNeeded(user, password);
 
       // A password required in addition to a verified Java session is not a switch to offline mode.
-      if (!user.verifiedThisJoin && (user.isPremium || user.premiumDowngradePending)) {
+      if (!user.passwordRecovery && !user.verifiedThisJoin && (user.isPremium || user.premiumDowngradePending)) {
         user.isPremium = false;
         user.premiumDowngradePending = false;
         user.update("Online-mode flag cleared after password login");
@@ -315,6 +315,7 @@ public class Login {
 
       user.passwordProvenOn = player.connection;
       user.loginAfterPassword(player); // broadcasts the auth state to other mods / the proxy
+      if (!user.isAuthenticated.get()) return 0;
 
       // Login-timing distribution analysis (bot-farm synchronized timers)
       in.potenfyr.authcore.security.AuthIntelligence.recordLoginTiming(

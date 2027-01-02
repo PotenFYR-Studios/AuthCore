@@ -45,5 +45,8 @@ public final class AuthCoreServer {
     return false;
   }
 
+  /** No server is running in the host suite, so the real runtime warning is a no-op here. */
+  public static void warnIgnoredPremiumOnOnlineServer() {}
+
   private AuthCoreServer() {}
 }

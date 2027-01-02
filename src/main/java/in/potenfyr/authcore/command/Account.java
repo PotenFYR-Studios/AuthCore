@@ -126,7 +126,7 @@ public class Account {
                                                         StringArgumentType.getString(
                                                             ctx, "new-password"))))))));
     // Every subcommand runs only in its state; otherwise the player is told why.
-    CommandTree.guardChild(root, "logout", CommandVisibility.PASSWORD_ACCOUNT);
+    CommandTree.guardChild(root, "logout", CommandVisibility.LOGOUT);
     CommandTree.guardChild(root, "unregister", CommandVisibility.PASSWORD_ACCOUNT);
     CommandTree.guardChild(root, "set-password", CommandVisibility.PASSWORD_ACCOUNT);
     CommandTree.guardChild(root.getChild("set-mode"), "online", CommandVisibility.MODE_ONLINE);
@@ -257,6 +257,7 @@ public class Account {
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserInvalidCredentials);
 
+      if (user.passwordRecovery) return 0;
       // Recovery emails are expensive (SMTP) and attacker-abusable: without a limiter a
       // lobby player could spam this command and bomb any address. One request per minute
       // per player (EmailRecovery additionally enforces its own per-email cooldown).
@@ -319,6 +320,7 @@ public class Account {
       String normalized = email.trim().toLowerCase(java.util.Locale.ROOT);
       boolean matches = user.email != null && user.email.equalsIgnoreCase(normalized);
 
+      if (user.passwordRecovery) return 0;
       // Per-account attempt budget on top of the per-code cap (a fresh code every minute would
       // otherwise reset the guess budget indefinitely).
       if (!in.potenfyr.authcore.security.RateLimiter.tryAcquire(
@@ -394,6 +396,7 @@ public class Account {
    * Mojang and pass the first check. Sends the denial message itself.
    */
   static boolean sensitiveStepUp(User user, ServerPlayer player, String action) {
+    if (user.passwordRecovery) return false;
     if (user.password != null && !user.passwordProvenOn(player.connection)) {
       in.potenfyr.authcore.security.SecurityLog.log(
           "REAUTH_REQUIRED", user.username + " tried " + action + " in a resumed session");
@@ -642,7 +645,7 @@ public class Account {
       }
 
       // Step-up: a resumed session must prove the password on THIS connection first.
-      if (!user.passwordProvenOn(player.connection)) {
+      if (user.passwordRecovery || !user.passwordProvenOn(player.connection)) {
         in.potenfyr.authcore.security.SecurityLog.log(
             "REAUTH_REQUIRED", username + " tried /account set-password in a resumed session");
         return AuthCoreServer.LOGGER.toUser(
@@ -767,7 +770,7 @@ public class Account {
       // Deleting the account is the most destructive credential action: it needs the password
       // proven on THIS connection (a resumed session could otherwise delete the account and
       // register a password of its own) and the same MFA step-up as a password change.
-      if (!user.passwordProvenOn(player.connection)) {
+      if (user.passwordRecovery || !user.passwordProvenOn(player.connection)) {
         in.potenfyr.authcore.security.SecurityLog.log(
             "REAUTH_REQUIRED", username + " tried /account unregister in a resumed session");
         return AuthCoreServer.LOGGER.toUser(

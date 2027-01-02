@@ -18,6 +18,7 @@ public class Messages {
   public static class LoginDenials {
     public String invalidPolicy = "The server login settings are invalid. Please contact a server admin.";
     public String noRoute = "The server is not accepting Java logins. Please contact a server admin.";
+    public String recoveryUnavailable = "Offline password access is unavailable for this login. Use a verified Minecraft session or contact the server admins.";
     public String verifiedDisabled = "This server does not allow verified Java sessions. Please contact a server admin.";
     public String onlineOnly = "This server requires a verified Minecraft session. Sign in through the launcher and reconnect.";
     public String offlineDisabled = "Offline logins are disabled on this server. Use a verified Minecraft session or contact a server admin.";

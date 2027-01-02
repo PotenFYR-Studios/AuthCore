@@ -416,20 +416,77 @@ public class Config {
     @Comment("""
         [session] checks premium claims. On service outages append retry, "http://host:port"
         or "socks://host:port" in preference order. One of each. Use trusted proxies without credentials.
-        Append profile to protect paid names at registration. This never grants premium access.
-        [none] skips AuthCore session checks on offline servers. Minecraft controls its own checks.""")
+        Append profile to protect paid names at registration. It proves only that a name exists,
+        sends the name to Minecraft Services, can block registration during an outage, and never
+        proves ownership or grants premium access. Other Mojang endpoints return public profile or
+        texture data and cannot verify ownership, so they are not verification routes.
+        [native] enables Minecraft's native account verification only. On online servers, verified
+        sessions follow online-players, including auth. On offline servers, native has no session
+        to check, so the offline policy applies. Supports retry and proxy routes for online checks.
+        Start with native or session. Combining native and session uses session once.
+        [none] takes precedence over every other route: AuthCore suppresses Minecraft's native
+        login verification (even when online-mode=true), skips AuthCore session checks and identity
+        checks, and every direct Java join follows offline-players. Premium accounts log in as
+        offline accounts and bind to the offline UUID after a successful password login.
+        Optional profile after none still protects paid names at registration.
+        For a fully offline server set online-mode=false in server.properties as well.
+        With [profile] alone only registration name protection remains active.
+        Before changing verification modes, back up and test UUIDs, inventories, permissions and
+        existing passwords. Verified accounts may lose access to UUID-based data.""")
     public java.util.List<String> mojangAuth = new java.util.ArrayList<>(java.util.List.of("session"));
 
+    @Comment("""
+        Opt in to temporary offline access for existing premium accounts with a local password.
+        Leave false to skip recovery and let premium accounts join as ordinary offline accounts.
+        Customize login-denials.recovery-unavailable in messages.conf.
+        Requires exactly mojang-auth=[none], direct Java connections and an allowed offline login.
+        On online servers use offline-players=password and enforce-secure-profile=false for mixed login.
+        Requires the exact name, standard offline UUID, password and configured MFA every time.
+        This applies even when Mojang is healthy. It cannot rescue a failed native session check.
+        The premium UUID stays stored. Gameplay uses separate offline inventory and permissions.
+        Use only on a trusted, encrypted network. Offline connections may expose passwords.""")
+    public boolean premiumPasswordRecovery = false;
+
+    /**
+     * Effective verification routes. {@code none} takes precedence over every other entry
+     * (optional {@code profile} is preserved for registration name protection). When both
+     * {@code native} and {@code session} are configured, the shared session route is used once.
+     */
+    public java.util.List<String> sessionRoutes() {
+      if (mojangAuth == null || mojangAuth.isEmpty()) return java.util.List.of();
+      if (mojangAuth.contains("none")) {
+        var routes = new java.util.ArrayList<String>();
+        routes.add("none");
+        if (mojangAuth.contains("profile")) routes.add("profile");
+        return routes;
+      }
+      boolean combined = mojangAuth.contains("native") && mojangAuth.contains("session");
+      if (!combined) return java.util.List.copyOf(mojangAuth);
+      var routes = new java.util.ArrayList<>(mojangAuth);
+      routes.remove("native");
+      return routes;
+    }
+
+    /** Routes present in the raw list that are ignored because none takes precedence. */
+    public java.util.List<String> ignoredMojangAuthRoutes() {
+      if (mojangAuth == null || !mojangAuth.contains("none")) return java.util.List.of();
+      return mojangAuth.stream()
+          .filter(route -> route != null && !"none".equals(route) && !"profile".equals(route))
+          .toList();
+    }
+
     public boolean validLoginPolicy() {
+      if (mojangAuth == null || mojangAuth.stream().filter("none"::equals).count() > 1) return false;
+      var routes = sessionRoutes();
       if ((!allowsOnlinePlayers() && !"disable".equals(onlinePlayers))
           || (!allowsOfflinePlayers() && !"disable".equals(offlinePlayers))
-          || mojangAuth.isEmpty() || mojangAuth.size() > 5) return false;
-      int end = mojangAuth.size() - ("profile".equals(mojangAuth.get(mojangAuth.size() - 1)) ? 1 : 0);
-      if ("none".equals(mojangAuth.get(0))) return end == 1;
-      if (!"session".equals(mojangAuth.get(0))) return false;
+          || routes.isEmpty() || routes.size() > 5) return false;
+      int end = routes.size() - ("profile".equals(routes.get(routes.size() - 1)) ? 1 : 0);
+      if (end == 0 || "none".equals(routes.get(0))) return true;
+      if (!"session".equals(routes.get(0)) && !"native".equals(routes.get(0))) return false;
       var seen = new java.util.HashSet<String>();
       for (int i = 1; i < end; i++) {
-        String route = mojangAuth.get(i);
+        String route = routes.get(i);
         if (route == null) return false;
         if ("retry".equals(route)) {
           if (!seen.add(route)) return false;
@@ -449,16 +506,16 @@ public class Config {
     }
 
     public boolean retrySession() {
-      return mojangAuth.contains("retry");
+      return sessionRoutes().contains("retry");
     }
 
     public String routeNames() {
       if (!validLoginPolicy()) return "invalid";
-      return mojangAuth.stream().map(route -> route.split(":", 2)[0]).toList().toString();
+      return sessionRoutes().stream().map(route -> route.split(":", 2)[0]).toList().toString();
     }
 
     public boolean reservePremiumNames() {
-      return mojangAuth.contains("profile");
+      return sessionRoutes().contains("profile");
     }
 
     public boolean mixedLogin() {
@@ -470,7 +527,8 @@ public class Config {
     }
 
     public boolean acceptsOffline(boolean onlineServer) {
-      return allowsOfflinePlayers() && (!onlineServer || (mixedLogin() && !proxySupport.enabled));
+      return allowsOfflinePlayers()
+          && (ignoresPremium() || !onlineServer || (mixedLogin() && !proxySupport.enabled));
     }
 
     public boolean allowsOnlinePlayers() {
@@ -478,12 +536,28 @@ public class Config {
     }
 
     public boolean verifiesPremium() {
-      return mojangAuth.contains("session");
+      return sessionRoutes().contains("session");
+    }
+
+    /** Whether Minecraft's native login verification route is configured. */
+    public boolean usesNative() {
+      return sessionRoutes().contains("native");
+    }
+
+    /**
+     * True when no premium verification route is configured ([none], [profile] or [none, profile]).
+     * All premium handling is bypassed, native Minecraft verification is suppressed at login,
+     * and every connection follows the offline player policy.
+     */
+    public boolean ignoresPremium() {
+      if (!validLoginPolicy()) return false;
+      return !verifiesPremium() && !usesNative();
     }
 
     public String playerPolicy(boolean verified) {
       if (!verified) return offlinePlayers;
-      return "auth".equals(onlinePlayers) && !verifiesPremium() ? "password" : onlinePlayers;
+      return "auth".equals(onlinePlayers) && !verifiesPremium() && !usesNative()
+          ? "password" : onlinePlayers;
     }
 
     public boolean premiumAutoLogin() {

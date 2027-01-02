@@ -28,7 +28,7 @@ public class AuthCoreMigrationTest {
         resource = Path.of(System.getProperty("authcore.test.repo"), "src/main/resources", path).toUri().toURL();
       var locale = org.spongepowered.configurate.hocon.HoconConfigurationLoader.builder().url(resource).build().load();
       for (String key : new String[] {"invalid-policy", "no-route", "verified-disabled", "online-only",
-          "offline-disabled", "outage-online-only", "outage-offline-disabled", "outage-reconnect",
+          "offline-disabled", "recovery-unavailable", "outage-online-only", "outage-offline-disabled", "outage-reconnect",
           "session-rejected", "profile-mismatch"})
         check(lang + " " + key, !locale.node("login-denials", key).getString("").isBlank());
       for (String key : new String[] {"invitation-required", "invitation-issued", "mode-proof",
@@ -271,6 +271,61 @@ public class AuthCoreMigrationTest {
       UUID next = UUID.randomUUID();
       var bind = User.class.getDeclaredMethod("bindJoinedId", UUID.class);
       bind.setAccessible(true);
+      var previous = AuthCoreServer.config.session;
+      var policy = new in.potenfyr.authcore.models.Config.Session();
+      AuthCoreServer.config.session = policy;
+      try {
+        UUID offline = UUID.nameUUIDFromBytes("OfflinePlayer:Bob".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        User bob = User.forJoin("Bob", offline);
+        policy.offlinePlayers = "password";
+        policy.mojangAuth = java.util.List.of("none");
+        check("recovery off by default", !policy.premiumPasswordRecovery);
+        policy.premiumPasswordRecovery = true;
+        check("recovery requires existing password", !bob.canRecoverOffline("Bob", offline, true));
+        bob.password = hash;
+        policy.premiumPasswordRecovery = false;
+        check("admin can block recovery", !bob.canRecoverOffline("Bob", offline, true));
+        policy.premiumPasswordRecovery = true;
+        check("eligible in either mode", bob.canRecoverOffline("Bob", offline, true)
+            && bob.canRecoverOffline("Bob", offline, false));
+        check("exact offline identity required", !bob.canRecoverOffline("bob", offline, true)
+            && !bob.canRecoverOffline("Bob", UUID.randomUUID(), false));
+        policy.offlinePlayers = "server";
+        check("server policy respected", bob.canRecoverOffline("Bob", offline, true)
+            && bob.canRecoverOffline("Bob", offline, false));
+        policy.offlinePlayers = "disable";
+        check("disabled offline access respected", !bob.canRecoverOffline("Bob", offline, false));
+        policy.offlinePlayers = "password-less";
+        policy.proxySupport.enabled = true;
+        check("proxy cannot recover", !bob.canRecoverOffline("Bob", offline, true));
+        policy.proxySupport.enabled = false;
+        policy.mojangAuth = java.util.List.of("session");
+        check("session verification cannot trigger recovery", !bob.canRecoverOffline("Bob", offline, true));
+        policy.mojangAuth = java.util.List.of("none", "profile");
+        check("registration lookup cannot trigger recovery", !bob.canRecoverOffline("Bob", offline, true));
+        policy.mojangAuth = java.util.List.of("none");
+        bob.authSecret = "test";
+        policy.authentication.allowTOTPSupport = false;
+        check("disabled MFA cannot bypass enrolled factor", !bob.canRecoverOffline("Bob", offline, true));
+        bob.authSecret = null;
+        bob.passwordRecovery = true;
+        User.users.put(offline, bob);
+        check("recovery cannot migrate stored UUID", Boolean.FALSE.equals(bind.invoke(bob, offline)));
+        bob.update("Recovery test");
+        User.logLogin(bob, "192.0.2.2", "test", "success", 0);
+        try (var result = sql.executeQuery("SELECT mode FROM LOGIN_HISTORY WHERE username='Bob'")) {
+          check("recovery history records offline access", result.next() && "offline-mode".equals(result.getString(1)));
+        }
+        bob.releaseJoinUuid(offline);
+        bob.passwordRecovery = false;
+        check("temporary alias removed", User.getUser(offline) == null && User.getUser(UUID.fromString(real)) == bob);
+        try (var result = sql.executeQuery("SELECT uuid,mode,password FROM USERS WHERE username='Bob'")) {
+          check("single premium account preserved", result.next() && real.equals(result.getString(1))
+              && "online-mode".equals(result.getString(2)) && hash.equals(result.getString(3)) && !result.next());
+        }
+      } finally {
+        AuthCoreServer.config.session = previous;
+      }
       check("UUID update succeeds", Boolean.TRUE.equals(bind.invoke(alice, next)));
       try (var result = sql.executeQuery("SELECT uuid FROM USERS WHERE username='Alice'")) {
         check("UUID update leaves a single row", result.next() && next.toString().equals(result.getString(1)) && !result.next());
@@ -404,6 +459,7 @@ public class AuthCoreMigrationTest {
         && "password".equals(session.offlinePlayers) && !session.verifiesPremium() && session.reservePremiumNames());
     HoconConf.saveConfig();
     String saved = Files.readString(file);
+    check("upgrades leave recovery disabled", !session.premiumPasswordRecovery && saved.contains("premium-password-recovery"));
     check("client challenge and legacy SSO settings removed", !saved.contains("require-token-for-resume")
         && !saved.contains("re-challenge-interval-sec") && !saved.contains("trust-vanilla"));
     check("retired keys removed", !saved.contains("enable-sessions") && !saved.contains("session-from-same-ip-only")
@@ -428,6 +484,22 @@ public class AuthCoreMigrationTest {
     check("auth without session becomes password without enabling offline access",
         "password".equals(AuthCoreServer.config.session.playerPolicy(true))
         && !AuthCoreServer.config.session.allowsOfflinePlayers());
+    Files.writeString(file, "session { premium-password-recovery=true, offline-players=password, mojang-auth=[none] }");
+    HoconConf.loadConfig();
+    check("explicit recovery opt-in loads", AuthCoreServer.config.session.premiumPasswordRecovery);
+    HoconConf.saveConfig();
+    HoconConf.loadConfig();
+    check("explicit recovery opt-in persists", AuthCoreServer.config.session.premiumPasswordRecovery);
+    Files.writeString(file, "session { mojang-auth=[none, native, retry, profile], online-players=auth }");
+    HoconConf.loadConfig();
+    HoconConf.saveConfig();
+    HoconConf.loadConfig();
+    check("stacked routes let none take precedence after reload",
+        AuthCoreServer.config.session.routeNames().equals("[none, profile]")
+        && !AuthCoreServer.config.session.premiumAutoLogin()
+        && AuthCoreServer.config.session.ignoresPremium()
+        && !AuthCoreServer.config.session.verifiesPremium()
+        && !AuthCoreServer.config.session.usesNative());
     Files.writeString(file, "session { enable-sessions=false, offline-players=password-less, timeout-ms=0 }");
     HoconConf.loadConfig();
     check("explicit linked sign-in independent of reconnect settings",

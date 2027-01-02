@@ -117,6 +117,7 @@ public final class CommandVisibility {
     if (p == null) return false; // player-only commands
     User u = user(p);
     if (u == null || !allowed(p, perm)) return false;
+    if (u.passwordRecovery && rule != LOGIN && rule != LOGOUT) return false;
     return rule.check(p, u) == null || isAdmin(ctx);
   }
 
@@ -129,6 +130,8 @@ public final class CommandVisibility {
     if (p == null) return consoleFeatureOk(rule) ? null : 0;
     User u = user(p);
     if (u == null) return 0; // stale or not yet attached to this connection
+    if (u.passwordRecovery && rule != LOGIN && rule != LOGOUT)
+      return AuthCoreServer.LOGGER.toUser(0, p.connection, msg().promptUserFeatureUnavailable);
     Denial denial = rule.check(p, u);
     if (denial == null) return null;
     AuthCoreServer.LOGGER.toUser(1, p.connection, denial.message, denial.args);
@@ -183,6 +186,7 @@ public final class CommandVisibility {
 
   /** /account logout, unregister, set-password: logged in, password account. */
   public static final Rule PASSWORD_ACCOUNT = (p, u) -> needPassword(u);
+  public static final Rule LOGOUT = (p, u) -> needPassword(u);
 
   /** /account nickname, admin commands run by a player: logged in. */
   public static final Rule LOGGED_IN = (p, u) -> needLogin(u);
@@ -275,7 +279,7 @@ public final class CommandVisibility {
   }
 
   public static boolean canLogout(Object ctx) {
-    return visible(ctx, perms().logout, PASSWORD_ACCOUNT);
+    return visible(ctx, perms().logout, LOGOUT);
   }
 
   public static boolean canUnregister(Object ctx) {

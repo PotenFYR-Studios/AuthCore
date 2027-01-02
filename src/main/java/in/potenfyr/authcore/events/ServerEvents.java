@@ -267,8 +267,9 @@ public class ServerEvents {
 
     var session = AuthCoreServer.config.session;
     var auth = session.authentication;
+    boolean ignoresPremium = session.ignoresPremium();
     boolean bedrock = in.potenfyr.authcore.network.McApiManager.isBedrockPlayer(uuid);
-    boolean verifiedPremium = !bedrock && !AuthCoreServer.config.session.proxySupport.enabled
+    boolean verifiedPremium = !ignoresPremium && !bedrock && !AuthCoreServer.config.session.proxySupport.enabled
         && AuthCoreServer.isServerDetected()
         && (onlineServer ? !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid)
                          : verifiedProfile != null);
@@ -299,9 +300,23 @@ public class ServerEvents {
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserPremiumDifferentUUID);
       return;
     }
-    if (user != null && in.potenfyr.authcore.security.PremiumIdentity.rejectJoin(
-        verifiedPremium, user.isPremium || user.premiumDowngradePending, user.isRegistered.get(),
-        AuthCoreServer.isPremiumRealUuidEnabled(), user.uuid, uuid)) {
+    // Optional temporary offline recovery uses the exact [none] list. Without the opt-in,
+    // [none] ignores premium status and lets the account join as a regular offline user.
+    boolean recovery = user != null && !verifiedPremium && !bedrock && !session.proxySupport.enabled
+        && (user.isPremium || user.premiumDowngradePending) && session.premiumPasswordRecovery
+        && session.mojangAuth.equals(java.util.List.of("none"));
+    if (recovery && (verifiedProfile != null || !AuthCoreServer.isServerDetected()
+        || !user.canRecoverOffline(username, uuid, onlineServer))) {
+      AuthCoreServer.LOGGER.login("{} | offline recovery denied | premium-password-recovery={}, routes={} | check identity, existing password and MFA settings",
+          username, session.premiumPasswordRecovery, session.routeNames());
+      connection.disconnect(in.potenfyr.authcore.compat.Compat.text(
+          AuthCoreServer.messages.loginDenials.recoveryUnavailable));
+      return;
+    }
+    if (user != null && !recovery && !ignoresPremium
+        && in.potenfyr.authcore.security.PremiumIdentity.rejectJoin(
+            verifiedPremium, user.isPremium || user.premiumDowngradePending, user.isRegistered.get(),
+            AuthCoreServer.isPremiumRealUuidEnabled(), user.uuid, uuid)) {
       SecurityLog.log("PREMIUM_SESSION_UNVERIFIED", "Rejected conflicting account identity");
       AuthCoreServer.LOGGER.debug(false,
           "[Login] {} | account identity check failed | verify the original account and review any UUID migration",
@@ -332,6 +347,10 @@ public class ServerEvents {
 
     // Duplicate login handling
     if (user != null && user.isActive) {
+      if (recovery || user.passwordRecovery) {
+        AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserAnotherAccountSession);
+        return;
+      }
 
       if (user.isInLobby.get()
           && AuthCoreServer.config.session.authentication.blockDuplicateRegister) {
@@ -412,8 +431,8 @@ public class ServerEvents {
     // Remote (Redis) duplicate session check for server networks.
     // SSO permits a transfer attempt. Resume still requires an independently verified binding.
     if (user.isRegistered.get()
-        && !AuthCoreServer.config.session.sso.enabled
-        && in.potenfyr.authcore.network.RedisManager.hasRemoteSession(uuid)) {
+        && (!session.sso.enabled || recovery)
+        && in.potenfyr.authcore.network.RedisManager.hasRemoteSession(recovery ? user.uuid : uuid)) {
       AuthCoreServer.LOGGER.login("{} | Redis reports an active remote session and SSO is disabled", username);
       AuthCoreServer.LOGGER.toKick(
           false, connection, AuthCoreServer.messages.promptUserAnotherAccountSession);
@@ -452,6 +471,9 @@ public class ServerEvents {
 
     // Establish connection
     user.connect(connection);
+    user.passwordRecovery = recovery;
+    if (recovery) AuthCoreServer.LOGGER.login(
+        "{} | temporary offline access | existing password and configured MFA required, premium UUID retained", username);
     user.verifiedThisJoin = verifiedPremium;
     boolean trustedBedrock = bedrock && auth.floodgateAutoLogin
         && in.potenfyr.authcore.network.McApiManager.trustedFloodgate(uuid, username);
@@ -583,7 +605,7 @@ public class ServerEvents {
       AuthCoreServer.LOGGER.login("{} | verified Java session, password authentication required", username);
 
     // Only a successful password login may persist a downgrade.
-    if (user.isPremium && !verifiedPremium) {
+    if (user.isPremium && !verifiedPremium && !recovery) {
       user.isPremium = false;
       user.premiumDowngradePending = true;
       AuthCoreServer.LOGGER.info(
@@ -720,7 +742,7 @@ public class ServerEvents {
       return;
     }
 
-    if (user.tryResume(player, bedrock)) return;
+    if (!recovery && user.tryResume(player, bedrock)) return;
     if (session.passwordLess(verifiedPremium) && user.verifiedAccountId != null)
       AuthCoreServer.LOGGER.login("{} | no eligible linked login. Password required", username);
 
@@ -890,6 +912,7 @@ public class ServerEvents {
       if (!staleTeardown) {
         user.endSession();
         user.releaseJoinUuid(uuid);
+        user.passwordRecovery = false;
       }
 
       // An unverified session under an online-mode account's name ended without a password

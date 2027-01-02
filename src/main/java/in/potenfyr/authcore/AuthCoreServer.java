@@ -67,13 +67,38 @@ public class AuthCoreServer {
     if (serverOnlineMode != null && serverOnlineMode == online) return;
 
     serverOnlineMode = online;
+    boolean suppressed = online && config != null && config.session != null
+        && config.session.ignoresPremium();
 
     LOGGER.info(
         true,
         "Server session-authentication detected: {}",
         online
-            ? "online-mode (Mojang session checks active)"
+            ? (suppressed
+                ? "online-mode in server.properties, but mojang-auth suppresses Minecraft's native login verification"
+                : "online-mode (Mojang session checks active)")
             : "offline-mode (vanilla session checks disabled)");
+    warnIgnoredPremiumOnOnlineServer();
+  }
+
+  /**
+   * Logs the concrete consequences once the real server mode is known. Called on first
+   * detection and after a config reload while the server is online.
+   */
+  public static void warnIgnoredPremiumOnOnlineServer() {
+    var cfg = config;
+    if (serverOnlineMode == null || !serverOnlineMode || cfg == null || cfg.session == null
+        || !cfg.session.ignoresPremium()) return;
+    LOGGER.warn(
+        false,
+        "[Login] mojang-auth={} with online-mode=true in server.properties: Minecraft's native "
+            + "login verification is suppressed and every direct Java join uses an offline UUID. "
+            + "Mojang session services are not contacted during login, so Microsoft outages do not "
+            + "block joins. Whitelist, operator, ban, permission and vanilla player-data entries saved "
+            + "under premium UUIDs will not match these offline UUIDs, and other mods/plugins still see "
+            + "online-mode=true. Set online-mode=false in server.properties for a fully offline server, "
+            + "or use [native]/[session] to keep premium verification.",
+        cfg.session.routeNames());
   }
 
   /**
@@ -240,10 +265,13 @@ public class AuthCoreServer {
     if (showBanner)
       LOGGER.info(null, "  AuthCore - The Fortress Framework for Minecraft Servers");
     if (showSummary) {
+      boolean nativeSuppressed = serverOnlineMode != null && serverOnlineMode
+          && config != null && config.session != null && config.session.ignoresPremium();
       String serverMode =
           serverOnlineMode == null
               ? "detecting..."
-              : (serverOnlineMode ? "online-mode" : "offline-mode");
+              : (serverOnlineMode ? "online-mode" : "offline-mode")
+                  + (nativeSuppressed ? " (native login verification suppressed by mojang-auth)" : "");
 
       LOGGER.info(null, "==============================================================");
       LOGGER.info(null, "  Version          : {}", MOD_VERSION);

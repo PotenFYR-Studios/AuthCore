@@ -304,7 +304,7 @@ public class Logger {
         .replace("%authcore_username%", String.valueOf(user.username))
         .replace("%authcore_nickname%", user.nickname != null ? user.nickname : String.valueOf(user.username))
         .replace("%authcore_registered%", String.valueOf(user.isRegistered.get()))
-        .replace("%authcore_premium%", String.valueOf(user.isPremium))
+        .replace("%authcore_premium%", String.valueOf(user.isPremium && !user.passwordRecovery))
         .replace("%authcore_online%", String.valueOf(user.isActive))
         .replace("%authcore_country%", user.country.get() != null ? user.country.get() : "?")
         .replace("%authcore_risk%", String.valueOf(user.riskScore))

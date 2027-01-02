@@ -255,7 +255,7 @@ public final class ActionCaptcha {
     }
 
     // 9. Premium (Mojang-verified at join by the server itself).
-    if (user.isPremium) {
+    if (user.isPremium && !user.passwordRecovery) {
       score -= cfg.premiumScore;
       breakdown.append("premium-").append(cfg.premiumScore).append(' ');
     }

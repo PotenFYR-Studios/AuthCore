@@ -146,6 +146,8 @@ abstract class ServerLoginNetworkHandlerMixin {
 
   private void onVerifiedProfile(com.mojang.authlib.GameProfile profile) {
     if (profile == null) return;
+    var config = AuthCoreServer.config;
+    if (config != null && config.session != null && config.session.ignoresPremium()) return;
 
     // Online-mode servers only. On an offline-mode server a profile with textures is one AuthCore
     // attached itself (premium-skins / premium-real-uuid) after its own verification, which

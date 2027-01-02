@@ -743,3 +743,25 @@ jobs:
           ( cd "$VERIFY_DIR" && sha256sum -c SHA256SUMS )
           rm -rf "$VERIFY_DIR"
           echo "Release $TAG carries exactly this build's $EXPECTED_JARS jars (checksums verified)."
+
+      - name: Publish release to Modrinth
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          MODRINTH_PROJECT: ${{ vars.MODRINTH_PROJECT_ID }}
+          VER: ${{ steps.version.outputs.version }}
+        run: |
+          bash .github/scripts/publish-modrinth.sh
+
+      - name: Commit refreshed Modrinth links
+        env:
+          VER: ${{ steps.version.outputs.version }}
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README Modrinth links already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "Update Modrinth v${VER} links [skip actions]"
+          git push origin HEAD:master

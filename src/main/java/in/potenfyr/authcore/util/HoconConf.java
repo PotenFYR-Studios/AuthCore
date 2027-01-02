@@ -321,10 +321,21 @@ public class HoconConf {
       var session = AuthCoreServer.config.session;
       if (!session.validLoginPolicy())
         AuthCoreServer.LOGGER.warn(false, "[Login] Invalid online-players, offline-players or mojang-auth in session.conf. Logins blocked.");
-      if (!session.playerPolicy(true).equals(session.onlinePlayers))
-        AuthCoreServer.LOGGER.warn(false, "[Login] mojang-auth starts with none. online-players=auth will require a password after Minecraft verification.");
-      if (session.mojangAuth.contains("none"))
-        AuthCoreServer.LOGGER.warn(false, "[Login] mojang-auth=[none] treats all direct offline-server logins as unverified. Minecraft online verification is unchanged.");
+      var ignoredRoutes = session.ignoredMojangAuthRoutes();
+      if (!ignoredRoutes.isEmpty())
+        AuthCoreServer.LOGGER.warn(false,
+            "[Login] mojang-auth contains none; ignoring other verification routes {}. Effective routes: {}",
+            ignoredRoutes, session.routeNames());
+      if (session.validLoginPolicy() && !session.ignoresPremium()
+          && !session.playerPolicy(true).equals(session.onlinePlayers))
+        AuthCoreServer.LOGGER.warn(false, "[Login] online-players=auth will require a password after Minecraft verification.");
+      if (session.validLoginPolicy() && session.ignoresPremium())
+        AuthCoreServer.LOGGER.warn(false,
+            "[Login] mojang-auth={} disables all premium verification, including Minecraft native login verification. Every direct Java join follows offline-players={}. Set online-mode=false as well if other mods must also see an offline server.",
+            session.routeNames(), session.offlinePlayers);
+      if (session.premiumPasswordRecovery && !session.mojangAuth.equals(java.util.List.of("none")))
+        AuthCoreServer.LOGGER.warn(false, "[Login] premium-password-recovery requires exactly mojang-auth=[none]. Recovery is inactive.");
+      AuthCoreServer.warnIgnoredPremiumOnOnlineServer();
       // cache-max-users was read from the config but never applied: the cache always used the
       // built-in 20000 regardless of the setting (boot and /authcore reload).
       in.potenfyr.authcore.models.User.applyCacheLimit();

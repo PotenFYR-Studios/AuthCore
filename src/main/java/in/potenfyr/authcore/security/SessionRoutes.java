@@ -30,7 +30,7 @@ public final class SessionRoutes implements InvocationHandler {
     var config = AuthCoreServer.config;
     if (original == null || config == null || config.session == null) return original;
     var policy = config.session;
-    var routes = policy.mojangAuth;
+    var routes = policy.sessionRoutes();
     if (routes.size() < 2 || "profile".equals(routes.get(1)) || !policy.validLoginPolicy()) return original;
     var existing = cached;
     if (existing != null && (existing.service == original

@@ -707,7 +707,7 @@ public class Lobby {
     // Deleted on unlock; restored on the next join if it still exists. The snapshot's
     // captured PRE-LOBBY invulnerability flag is persisted alongside, so a crash mid-limbo
     // cannot leave the forced shield in the player data after the recovery.
-    if (!saveCrashSnapshot(player, snapshotFile(user.uuid), this.snapshot))
+    if (!saveCrashSnapshot(player, snapshotFile(player.getUUID()), this.snapshot))
       AuthCoreServer.LOGGER.debug(
           false, "Failed to persist limbo snapshot for {}", user.username);
 
@@ -1274,7 +1274,7 @@ public class Lobby {
 
     // The limbo session ended cleanly - the crash-safe snapshot is no longer needed.
     try {
-      java.nio.file.Files.deleteIfExists(snapshotFile(this.user.uuid));
+      if (player != null) java.nio.file.Files.deleteIfExists(snapshotFile(player.getUUID()));
     } catch (java.io.IOException ignored) {
       // snapshot cleanup is best-effort
     }

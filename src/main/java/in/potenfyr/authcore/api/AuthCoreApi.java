@@ -107,7 +107,7 @@ public final class AuthCoreApi {
   /** Whether the player's UUID belongs to a premium (online-mode) account. */
   public static boolean isPremium(UUID uuid) {
     User user = getUser(uuid);
-    return user != null && user.isPremium;
+    return user != null && uuid.equals(user.uuid) && user.isPremium && !user.passwordRecovery;
   }
 
   /**

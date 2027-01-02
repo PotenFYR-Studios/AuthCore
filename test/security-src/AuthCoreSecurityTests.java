@@ -279,13 +279,47 @@ public class AuthCoreSecurityTests {
     check("verified only", session.premiumAutoLogin() && !session.allowsOfflinePlayers() && !session.mixedLogin());
     session.mojangAuth = java.util.List.of("none");
     check("no usable route", reasons.noRoute.equals(reasons.denied(session, false, false)));
-    check("local only", session.validLoginPolicy() && !session.verifiesPremium());
+    check("local only", session.validLoginPolicy() && !session.verifiesPremium() && session.ignoresPremium());
+    session.offlinePlayers = "server";
+    check("none accepts offline joins on either server mode",
+        session.acceptsOffline(true) && session.acceptsOffline(false)
+        && reasons.denied(session, true, false) == null);
+    session.offlinePlayers = "server";
+    session.mojangAuth = java.util.List.of("native");
+    check("native keeps online server offline default closed",
+        !session.acceptsOffline(true) && session.acceptsOffline(false)
+        && reasons.onlineOnly.equals(reasons.denied(session, true, false)));
+    session.mojangAuth = java.util.List.of("none");
+    session.offlinePlayers = "disable";
     for (var routes : java.util.List.of(java.util.List.of("none"), java.util.List.of("none", "profile"))) {
       session.mojangAuth = routes;
       check("auth without session proof requires password", session.allowsOnlinePlayers()
           && "password".equals(session.playerPolicy(true)) && !session.premiumAutoLogin()
           && "disable".equals(session.playerPolicy(false)) && reasons.denied(session, true, true) == null);
+      check("none ignores premium handling", session.ignoresPremium());
     }
+    for (var routes : java.util.List.of(java.util.List.of("native"), java.util.List.of("native", "profile"))) {
+      session.mojangAuth = routes;
+      check("native honors verified sign-in without offline challenges", session.validLoginPolicy()
+          && !session.verifiesPremium() && !session.ignoresPremium() && session.usesNative()
+          && session.premiumAutoLogin()
+          && session.reservePremiumNames() == routes.contains("profile")
+          && reasons.denied(session, true, true) == null
+          && reasons.noRoute.equals(reasons.denied(session, false, false)));
+    }
+    session.mojangAuth = java.util.List.of("native", "none", "retry", "http://localhost:3128", "profile");
+    check("none overrides native fallbacks", session.validLoginPolicy()
+        && session.routeNames().equals("[none, profile]") && !session.verifiesPremium()
+        && !session.usesNative() && session.ignoresPremium()
+        && !session.premiumAutoLogin() && session.reservePremiumNames());
+    session.mojangAuth = java.util.List.of("native", "session", "retry", "profile");
+    check("both primaries share one session check", session.validLoginPolicy()
+        && session.routeNames().equals("[session, retry, profile]") && session.verifiesPremium()
+        && !session.ignoresPremium() && session.reservePremiumNames());
+    session.mojangAuth = java.util.List.of("native", "session", "retry", "none");
+    check("none overrides both primaries", session.validLoginPolicy()
+        && session.routeNames().equals("[none]") && !session.verifiesPremium()
+        && !session.usesNative() && session.ignoresPremium());
     session.mojangAuth = java.util.List.of("session");
     check("session restores configured auth", session.premiumAutoLogin());
     check("single check", session.validLoginPolicy() && session.verifiesPremium() && !session.retrySession());
@@ -296,17 +330,33 @@ public class AuthCoreSecurityTests {
         && session.retrySession() && session.verifiesPremium());
     session.mojangAuth = java.util.List.of("none", "profile");
     check("profile lookup is never session proof", session.validLoginPolicy() && session.reservePremiumNames()
-        && !session.verifiesPremium() && !session.retrySession());
+        && !session.verifiesPremium() && !session.retrySession()
+        && session.ignoredMojangAuthRoutes().isEmpty());
+    session.mojangAuth = java.util.List.of("none", "session", "retry");
+    check("none reports ignored routes", session.validLoginPolicy()
+        && session.routeNames().equals("[none]")
+        && session.ignoredMojangAuthRoutes().equals(java.util.List.of("session", "retry")));
     session.mojangAuth = java.util.List.of("session", "http://127.0.0.1:3128", "socks://localhost:1080", "profile");
     check("two ordered fallbacks with private endpoints", session.validLoginPolicy()
         && session.routeNames().equals("[session, http, socks, profile]"));
     for (String invalid : java.util.List.of("http://user:secret@host:80", "socks://host:0", "http://host:8080/path",
-        "http://host", "http://host:65536", "https://example.com:443", "profile", "none")) {
+        "http://host", "http://host:65536", "https://example.com:443", "profile", "session")) {
       session.mojangAuth = java.util.List.of("session", invalid, "retry");
       check("reject invalid session route", !session.validLoginPolicy() && "invalid".equals(session.routeNames()));
     }
     session.mojangAuth = java.util.List.of("none", "session");
-    check("conflicting routes rejected", !session.validLoginPolicy());
+    check("none takes precedence before session", session.validLoginPolicy() && session.routeNames().equals("[none]")
+        && session.ignoresPremium() && !session.verifiesPremium() && !session.usesNative()
+        && session.ignoredMojangAuthRoutes().equals(java.util.List.of("session")));
+    session.mojangAuth = java.util.List.of("none", "native");
+    check("none takes precedence before native", session.validLoginPolicy() && session.routeNames().equals("[none]")
+        && session.ignoresPremium() && !session.usesNative()
+        && session.ignoredMojangAuthRoutes().equals(java.util.List.of("native")));
+    session.mojangAuth = java.util.List.of("none", "retry");
+    check("none ignores retry option", session.validLoginPolicy() && session.routeNames().equals("[none]")
+        && session.ignoresPremium());
+    session.mojangAuth = java.util.List.of("none", "none");
+    check("repeated none is invalid", !session.validLoginPolicy());
     session.mojangAuth = java.util.List.of("session");
     session.offlinePlayers = "typo";
     check("invalid policy message", reasons.invalidPolicy.equals(reasons.denied(session, true, true)));

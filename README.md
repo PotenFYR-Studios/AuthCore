@@ -174,7 +174,7 @@ During a Mojang outage an unverified login still follows the configured admissio
 | Password every join for both groups, with name protection | `password` | `password` | `[session, retry, profile]` |
 | Remember verified players only, require offline passwords | `password-less` | `password` | `[session]` |
 | Reject verified sessions, accept local password logins | `disable` | `password` | `[session]` |
-| Local passwords without a Mojang lookup (`online-mode=false` only) | `disable` | `password` | `[none]` |
+| Local passwords without any Mojang verification (native login check suppressed) | `disable` | `password` | `[none]` |
 
 Setting both player options to `disable` blocks all direct Java logins. On an offline server, combining `[none]` with `offline-players=disable` also leaves no direct login route.
 
@@ -182,30 +182,76 @@ On an **online server**, setting `offline-players` to `password` or `password-le
 
 ### Choosing how to check premium claims with `mojang-auth`
 
+For a direct Java client presenting a premium-style UUID, these are the session checks before local login.
+
+| `mojang-auth` | `online-mode=true` | `online-mode=false` |
+|---|---|---|
+| `[session]` (default) | Minecraft verifies the session. | AuthCore requests verification for eligible premium claims. |
+| `[native]` | Minecraft verifies the session. `online-players=auth` can sign in verified players. | No session check. The offline policy applies. |
+| `[none]` | AuthCore suppresses Minecraft's native login verification, skips all session and identity checks, and treats every join as offline. | No session check, no premium identity checks. The offline policy applies to everyone, including premium accounts. [Temporary password access](#temporary-password-access-for-existing-premium-accounts) is available by explicit opt-in. |
+
 | List in `session.conf` | Benefit | Limitation |
 |---|---|---|
 | `[session]` | Checks ownership with Mojang’s `hasJoined` for premium claims, even if verified players are disabled. | Needs a working session service and a signed-in client. |
+| `[native]` or `[native, profile]` | Minecraft handles session verification. With `online-mode=true`, verified sessions follow `online-players`, including automatic sign-in with `auth`. | With `online-mode=false`, no Java session is verified. Retry and proxy routes apply only to native session checks. Premium password recovery stays off. |
 | `[session, retry]` | Retries the same unavailable session check once. | Adds latency. It cannot fix a persistent IP block or a rejected session. |
 | `[session, "http://127.0.0.1:3128"]` | Try the official check through a trusted HTTP CONNECT proxy when the first route is unavailable. | Requires a configured proxy with a working outbound network and HTTPS tunnelling. |
 | `[session, "socks://127.0.0.1:1080"]` | Try the official check through a trusted SOCKS proxy. | Requires a working SOCKS service and may still depend on local DNS. |
 | `[session, profile]` or `[session, retry, profile]` | Adds a Minecraft Services name check before unverified Java registration. Protects paid names even when the session service is down. | Sends the submitted name to Minecraft Services. A reserved name or failed lookup blocks new registration. |
-| `[none]` or `[none, profile]` | Offline servers can use local passwords, optionally protecting new registrations. | No premium identification on offline servers. Without `profile`, unclaimed names can be registered locally. |
+| `[none]` or `[none, profile]` | Disables all session and native login verification and uses local passwords on any `online-mode`, optionally protecting new registrations. | No premium identification. Without `profile`, unclaimed names can be registered locally. |
 
-**Combining routes** — Use one entry per route, starting with `session`. The ports below are examples for proxies you operate. No proxy is enabled by default.
+**Combining routes** — Start with `native` or `session`. Both support retry and proxy routes. Combining them uses the shared session check once. **`none` takes precedence over every other route:** AuthCore ignores other verification routes, logs the effective list and suppresses Minecraft's native check. For example, `[none, native, retry]` works like `[none]`, while `[none, profile]` keeps registration name protection. `[profile]` alone keeps only registration name protection. The ports below are examples for proxies you operate. No proxy is enabled by default.
 
 ```hocon
 mojang-auth = [session, "http://127.0.0.1:3128", "socks://127.0.0.1:1080", retry, profile]
 ```
 
-Start with `session` and use at most one each of `retry`, HTTP CONNECT and SOCKS. The list accepts up to five entries, including an optional final `profile`. With `none`, only `profile` may follow. After an unavailable service response, AuthCore tries the listed routes in order. `retry` repeats the original route once. A rejected session stops verification. `profile` must come last and only protects registration. The proxy entries require a host and port without credentials, paths or query parameters. Use trusted infrastructure. Proxies can observe connection metadata. Each additional attempt adds latency and Minecraft can time out first. Both routes use the server’s authlib session API and preserve TLS, the original session proof and the client address supplied by Minecraft. They cannot solve a service-wide outage.
+Use at most one each of `retry`, HTTP CONNECT and SOCKS. The effective list accepts up to five entries, including an optional final `profile`. A fallback needs a primary route, so a list such as `[retry]` is invalid; with `none` the fallback entries are ignored. After an unavailable service response, AuthCore tries the listed routes in order. `retry` repeats the original route once. A rejected session stops verification. `profile` must come last and only protects registration. The proxy entries require a host and port without credentials, paths or query parameters. Use trusted infrastructure. Proxies can observe connection metadata. Each additional attempt adds latency and Minecraft can time out first. Both routes use the server’s authlib session API and preserve TLS, the original session proof and the client address supplied by Minecraft. They cannot solve a service-wide outage.
 
 A public profile proves a name exists. It cannot identify the person connecting. **Only a verified session can grant premium access.** Eligible returning players can still use an existing local password if the offline policy and stored UUID allow it. Passwordless premium accounts cannot use this fallback.
 
-On online servers and 26.4.x Minecraft still decides admission. If all checks fail, Minecraft can disconnect the client before password login. If a loader lacks the session-service hook, its vanilla check remains in effect. Older clients without a UUID use stored account preferences. If the server IP is blocked, check outbound connectivity with your host. If only the client is blocked, changing server settings cannot repair the client session.
+**`profile` pros and cons**
 
-With `[none]` or `[none, profile]`, `online-players=auth` falls back to `password` for players verified by Minecraft. On offline servers there is no verified group in this configuration. Everyone follows `offline-players`.
+- **Pros:** Protects paid names from being claimed locally during registration, even when session checks are unavailable. It works alongside `session`, `native`, or `[none, profile]`.
+- **Cons:** A public lookup only proves the name exists, never who is connecting. It sends the submitted name to Minecraft Services, treats lookup failures as unavailable and can block new registrations during an outage. It applies only to registration; existing accounts are not verified by it.
+
+Other Mojang endpoints return public profile or texture data without proving account ownership, so AuthCore does not offer them as verification routes.
+
+If a loader lacks the session-service hook, its vanilla check remains in effect. Older clients without a UUID use stored account preferences.
+
+### What happens with `mojang-auth=[none]`?
+
+`[none]` turns off all premium verification and identity checks in AuthCore, and its login mixin suppresses Minecraft's native verification path even on an online-mode server. It applies on every connection, including when Microsoft is reachable. Every direct Java join uses the vanilla offline profile flow, follows `offline-players`, and existing premium accounts are treated as offline accounts. **`server.properties` itself is not changed:** other mods or plugins that read `online-mode` may still see an online server, so set `online-mode=false` as well if you want the whole server to report offline mode. Read the account and network precautions below first.
+
+- **`online-mode=true`** — AuthCore redirects the login hello into the offline flow before Minecraft's session check, so `[none]` does not depend on Mojang session service availability. The player joins with the offline UUID and follows `offline-players`.
+- **`online-mode=false`** — The same offline flow applies. Choose `password` for a local password every join, `server` for the default reconnect rules, or `disable` to deny all direct Java joins. Existing premium accounts can log in with their password and are rebound to their offline UUID. The optional `password-less` fingerprint can be imitated. No setting here proves ownership of a Minecraft account.
+
+**If Microsoft blocks your server IP**, check outbound access with your host. To keep verified identities, use `[session, retry]` for temporary failures or add a trusted HTTP CONNECT or SOCKS route with working outbound access, or use `[native]` for Minecraft’s own verification on an online-mode server. A rejected session stops retries. A proxy cannot fix a service-wide outage or a client that cannot sign in.
+
+**For independent local passwords**, back up the world and AuthCore database first. Test `online-mode=false` in `server.properties` with `mojang-auth=[none]` and `offline-players=password` in `session.conf` on a private copy, then restart. Check UUIDs, inventories, permissions and existing passwords before reopening. Premium accounts switch to their offline UUID after password login, so UUID-based data can differ. Restrict registration to prevent others claiming unregistered names. `[none, profile]` still contacts Minecraft Services for new registrations and can block them during an outage.
 
 For a proxy, keep the backend restricted to trusted proxies. AuthCore skips direct premium verification behind a proxy.
+
+### Temporary password access for existing premium accounts
+
+`premium-password-recovery` is **off by default**. It lets a returning player use their existing AuthCore password on an eligible offline connection. It never converts a failed Minecraft session check into an offline connection. A client disconnected before the lobby must reconnect through a supported offline login path. Older clients that send no UUID cannot use the mixed path on an online server.
+
+To **skip recovery**, leave `premium-password-recovery = false` in the `session` block of `config/authcore/session.conf` and restart. With `[none]`, premium accounts then join as ordinary offline accounts and are rebound to the offline UUID after a successful password login. Ordinary offline password accounts keep their usual login rules. When recovery is enabled, players denied it are asked to contact the server admins. You can add your support address to `login-denials.recovery-unavailable` in the active messages file.
+
+To enable recovery on a direct Java server, put these values inside the same block and restart.
+
+```hocon
+mojang-auth = [none]
+offline-players = password
+premium-password-recovery = true
+```
+
+- With `[none]`, `offline-players=server` also allows recovery, and the native login check is suppressed when `online-mode=true`. Setting `offline-players=disable` blocks it in either mode.
+- The direct Java connection must present the exact stored name and its standard offline UUID. The premium account must already have a local password. Conflicting identities, active sessions and proxy connections are excluded. Only the exact list `[none]` enables recovery. It applies whenever configured, even while Microsoft is reachable.
+- Use `/login` with the **server password** and any configured second factor on every join. Recovery sessions cannot register, reset credentials, change account mode or use automatic login, fingerprints or SSO. They carry no verified premium status.
+- AuthCore keeps the original premium account and UUID. Minecraft uses the offline UUID for this session. Inventory, location and UUID-based permissions can differ. Items and progress are never copied between UUIDs. Reconnect normally with a verified session to use the premium profile again.
+
+**Before enabling**, restrict access to a trusted encrypted network. Offline connections can expose passwords. Use a unique server password. Allowing offline players also admits other offline names under your usual registration policy, so consider invitation-only registration. Review name-based permissions. After an outage, restore your previous login settings and restart.
 
 ### Upgrading an existing server
 
@@ -234,6 +280,7 @@ outage-offline-disabled = "Minecraft authentication is unavailable and this serv
 |---|---|
 | `online-only` | An online server follows the default policy and rejects an offline login. |
 | `offline-disabled` | The operator explicitly disabled offline players. |
+| `recovery-unavailable` | Offline access is allowed but password recovery is disabled or this connection is ineligible. |
 | `verified-disabled` | A verified player joins when only unverified logins are allowed. |
 | `outage-online-only` | Minecraft authentication is unavailable on a strict online server. |
 | `outage-offline-disabled` | Verification is unavailable and offline access was explicitly disabled, including on offline servers. |
@@ -472,6 +519,7 @@ session {
     online-players = auth
     offline-players = server
     mojang-auth = [session]
+    premium-password-recovery = false  # Temporary offline access with [none] only
     timeout-ms = 3600000     # Ordinary reconnects only (60 minutes)
 
     account-lock {

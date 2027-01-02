@@ -228,6 +228,18 @@ public class User {
   private transient volatile SessionState state = SessionState.SIGNED_OUT;
   public transient volatile boolean verifiedThisJoin;
 
+  public transient volatile boolean passwordRecovery;
+
+  public boolean canRecoverOffline(String name, UUID joined, boolean onlineServer) {
+    var policy = AuthCoreServer.config.session;
+    return policy.premiumPasswordRecovery && policy.mojangAuth.equals(java.util.List.of("none"))
+        && policy.validLoginPolicy() && !policy.proxySupport.enabled && policy.acceptsOffline(onlineServer)
+        && isPremium && !premiumDowngradePending && isRegistered.get() && username.equals(name)
+        && (uuid.equals(joined) || in.potenfyr.authcore.security.PremiumIdentity.isRealUuid(uuid))
+        && in.potenfyr.authcore.compat.Compat.isOfflineUuid(name, joined)
+        && (authSecret == null || authSecret.isBlank() || policy.authentication.allowTOTPSupport);
+  }
+
   public Supplier<Boolean> isAuthenticated =
       () -> isActive && connection != null && state == SessionState.AUTHENTICATED && !isInLobby.get();
 
@@ -253,7 +265,7 @@ public class User {
   }
 
   public boolean enrollmentAllowed(ServerPlayer target) {
-    return inLimbo(target) && !isRegistered.get()
+    return !passwordRecovery && inLimbo(target) && !isRegistered.get()
         && (!AuthCoreServer.config.session.authentication.invitationOnly
             || (target == invitedPlayer && System.nanoTime() - invitationExpires < 0));
   }
@@ -264,7 +276,7 @@ public class User {
   }
 
   public boolean canChangeMode(ServerPlayer target, boolean online) {
-    return isAuthenticated.get() && player.get() == target
+    return !passwordRecovery && isAuthenticated.get() && player.get() == target
         && (online ? verifiedThisJoin : isRegistered.get());
   }
 
@@ -600,6 +612,7 @@ public class User {
 
   /** Move the existing row before any write under the new UUID. Never overwrite a destination. */
   private boolean bindJoinedId(UUID joined) {
+    if (passwordRecovery) return false;
     if (uuid.equals(joined)) return true;
     try {
       DB_WRITER.submit(() -> {}).get(5, java.util.concurrent.TimeUnit.SECONDS);
@@ -883,7 +896,16 @@ public class User {
 
   private void finishLogin(ServerPlayer player, boolean passwordLogin) {
     if (player == null || !isActive || player != this.player.get() || users.get(uuid) != this
-        || !bindJoinedId(player.getUUID())) return;
+        || player.connection != connection) return;
+    if (passwordRecovery) {
+      if (!passwordLogin || !passwordProvenOn(connection) || !inLimbo(player)
+          || verifiedThisJoin || verifiedAccountId != null || users.get(player.getUUID()) != this
+          || !canRecoverOffline(player.getName().getString(), player.getUUID(), AuthCoreServer.isServerOnline())) {
+        connection.disconnect(in.potenfyr.authcore.compat.Compat.text(
+            AuthCoreServer.messages.loginDenials.recoveryUnavailable));
+        return;
+      }
+    } else if (!bindJoinedId(player.getUUID())) return;
     if (this.isInLobby.get()) this.lobby.unlock();
     if (this.isInLobby.get() || !isActive || player != this.player.get()) return;
 
@@ -894,7 +916,7 @@ public class User {
     this.kickCooldownUntilMs = 0;
     this.lockUntilMs = 0;
     this.lastAuthenticatedMs = System.currentTimeMillis();
-    if (passwordLogin) {
+    if (passwordLogin && !passwordRecovery) {
       passwordProofMs = lastAuthenticatedMs;
       passwordProofId = verifiedAccountId;
       passwordProofIp = player.getIpAddress();
@@ -906,7 +928,7 @@ public class User {
 
     // Mark the account as trusted (reduces the human-verification score on rejoins -
     // it does NOT bypass verification; every login is still scored independently).
-    if (AuthCoreServer.config.session.trusted.enabled
+    if (!passwordRecovery && AuthCoreServer.config.session.trusted.enabled
         && AuthCoreServer.config.session.trusted.bypassCaptchaHours > 0) {
       this.trustedUntilMs =
           System.currentTimeMillis()
@@ -947,7 +969,7 @@ public class User {
     this.isInCombatPenalty = false;
     this.lastCombatDetectMs = 0;
 
-    if (passwordLogin) {
+    if (passwordLogin && !passwordRecovery) {
       var policy = AuthCoreServer.config.session;
       String proof = verifiedBinding(player);
       boolean remember = policy.passwordLess(verifiedThisJoin);
@@ -965,7 +987,7 @@ public class User {
     // Network-wide session publication + cross-server event (no-op when Redis is disabled)
     in.potenfyr.authcore.network.RedisManager.publishEvent(
         "login", this.username, "logged in (server " + in.potenfyr.authcore.network.RedisManager.SERVER_ID + ")");
-    in.potenfyr.authcore.network.RedisManager.publishSession(this.uuid, this.username);
+    if (!passwordRecovery) in.potenfyr.authcore.network.RedisManager.publishSession(this.uuid, this.username);
 
     TaskScheduler.getInstance().stopTask(this.sessionTimeoutId);
     long window = AuthCoreServer.config.session.reconnectWindowMs(verifiedThisJoin);
@@ -996,7 +1018,7 @@ public class User {
 
     // Optional third-party integrations (DiscordSRV link import etc.) - best-effort no-ops
     // when the mods are not installed.
-    in.potenfyr.authcore.integration.ModIntegrations.onAuthSuccess(player, this);
+    if (!passwordRecovery) in.potenfyr.authcore.integration.ModIntegrations.onAuthSuccess(player, this);
 
     // Record the login in the login history (centralized so every path is accounted for).
     try {
@@ -1563,7 +1585,7 @@ public class User {
      * @param result "success" / "failed" / "blocked"
      * @param riskScore computed risk score (0-100)
      */
-    public static synchronized void logLogin(User user, String ip, String country, String result, int riskScore) {
+    public static synchronized void logLogin(User user, String ip, String country, String result, int riskScore, boolean premium) {
       try {
         if (!Database.connect()) return;
 
@@ -1575,7 +1597,7 @@ public class User {
           statement.setString(2, user.username);
           statement.setString(3, ip);
           statement.setString(4, country);
-          statement.setString(5, user.isPremium ? "online-mode" : "offline-mode");
+          statement.setString(5, premium ? "online-mode" : "offline-mode");
           statement.setString(6, result);
           statement.setInt(7, riskScore);
           statement.setLong(8, System.currentTimeMillis());
@@ -1903,15 +1925,16 @@ public class User {
   public static void logLogin(
       User user, String ip, String country, String result, int riskScore) {
     // Audit insert: off the server thread (ordered after the account's own writes).
+    boolean premium = user != null && user.isPremium && !user.passwordRecovery;
     if (AuthCoreServer.server != null && !DB_WRITER_DISABLED && user != null) {
       try {
-        DB_WRITER.execute(() -> db.logLogin(user, ip, country, result, riskScore));
+        DB_WRITER.execute(() -> db.logLogin(user, ip, country, result, riskScore, premium));
         return;
       } catch (java.util.concurrent.RejectedExecutionException shuttingDown) {
         // fall through - synchronous
       }
     }
-    db.logLogin(user, ip, country, result, riskScore);
+    db.logLogin(user, ip, country, result, riskScore, premium);
   }
 
   /** Inserts an already-populated user into the database (used by external imports). */

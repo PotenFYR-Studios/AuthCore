@@ -152,6 +152,11 @@ abstract class ServerPremiumVerificationMixin {
     // NeoForge can accept the first hello before the first server tick records the mode.
     AuthCoreServer.detectServerOnlineMode(online);
     var config = AuthCoreServer.config;
+    if (config != null && config.session != null && config.session.ignoresPremium()) {
+      // [none]/[profile]: suppress Minecraft's native verification even on an online-mode server.
+      authCore$traceHello(hello.name(), hello.profileId(), online, false, false);
+      return false;
+    }
     boolean verify;
     if (online) {
       verify = config == null || !config.session.mixedLogin()
@@ -233,6 +238,27 @@ abstract class ServerPremiumVerificationMixin {
   private static final long RESUME_TIMEOUT_MS = 3_000L;
 
   /**
+   * Regulates vanilla's own login authentication on this version range. When mojang-auth
+   * has no verification route ([none]/[profile]), Minecraft's native session check is
+   * suppressed even on an online-mode server and the vanilla offline flow is used.
+   */
+  @org.spongepowered.asm.mixin.injection.Redirect(
+      method = "handleHello(Lnet/minecraft/network/protocol/login/ServerboundHelloPacket;)V",
+      at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;usesAuthentication()Z"),
+      require = 0)
+  private boolean authCore$nativeVerificationChoice(
+      net.minecraft.server.MinecraftServer host, ServerboundHelloPacket hello) {
+    boolean online = host.usesAuthentication();
+    AuthCoreServer.detectServerOnlineMode(online);
+    if (!online) return false;
+    var config = AuthCoreServer.config;
+    if (config == null || config.session == null) return true;
+    // [none]/[profile]: skip Minecraft's native session verification.
+    if (config.session.ignoresPremium()) return false;
+    return true;
+  }
+
+  /**
    * When premium verification is wanted (offline server + premium auto-login) and the
    * client claims a real (non-offline) account UUID: start the encryption handshake and hold the vanilla
    * offline flow until the verification completes (or times out). Only the FIRST hello of a
@@ -257,7 +283,11 @@ abstract class ServerPremiumVerificationMixin {
       boolean enabled = AuthCoreServer.isPremiumVerificationEnabled();
       boolean challenge = enabled && in.potenfyr.authcore.security.PremiumIdentity.isRealUuid(claimed);
       boolean online = AuthCoreServer.isServerOnline();
-      authCore$traceHello(username, claimed, online, online || challenge, enabled && claimed == null);
+      var cfg = AuthCoreServer.config;
+      boolean nativeSuppressed = online && cfg != null && cfg.session != null
+          && cfg.session.ignoresPremium();
+      authCore$traceHello(username, claimed, online,
+          (online && !nativeSuppressed) || challenge, enabled && claimed == null);
       if (!enabled) return;
       if (claimed == null) {
         // 1.16 - 1.19.0: the hello carries no account uuid (see verifyWithoutUuid).
