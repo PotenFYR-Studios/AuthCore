@@ -1,0 +1,5 @@
+{
+  "$schema": "https://docs.potenfyr.in/github.schema.json",
+  "category": "Minecraft Tooling",
+  "summary": "Server-side Minecraft authentication with verified sessions, TOTP and proxy single sign-on."
+}

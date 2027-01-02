@@ -1,4 +1,6 @@
 <!-- markdownlint-disable -->
+<p align="center"><img src="docs/assets/logo.png" width="88" height="88" alt="AuthCore logo"></p>
+
 <div align="center">
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:8b5cf6,50:ec4899,100:f97316&height=220&section=header&text=AuthCore&fontSize=52&fontColor=ffffff&fontAlignY=34&desc=The%20Fortress%20Framework%20for%20Minecraft%20Servers%20%C2%B7%20Fabric%20%C2%B7%20Forge%20%C2%B7%20NeoForge&descSize=18&descAlignY=55&animation=twinkling" width="100%" alt="AuthCore Banner"/>
@@ -41,6 +43,16 @@
 ---
 
 </div>
+
+<!-- walkthrough -->
+## Visual walkthrough
+
+The AuthCore web panel shows registered players and login states. Filtering for Fern narrows the table to one session. Sample data.
+
+[![Player sessions followed by filter by name](docs/assets/walkthrough.gif)](https://docs.potenfyr.in/repo/authcore/)
+
+[1. Player sessions](docs/assets/preview.png) · [2. Filter by name](docs/assets/detail.png) · [Open documentation](https://docs.potenfyr.in/repo/authcore/)
+<!-- /walkthrough -->
 
 ## 📑 Contents
 

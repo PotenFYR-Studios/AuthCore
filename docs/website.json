@@ -1,0 +1,12 @@
+{
+  "$schema": "https://docs.potenfyr.in/website.schema.json",
+  "category": "Minecraft Tooling",
+  "summary": "Authenticate players on Fabric, Forge and NeoForge servers. Share sessions across Velocity and BungeeCord networks.",
+  "tags": [
+    "Fabric",
+    "Forge",
+    "NeoForge",
+    "Java"
+  ],
+  "featured": true
+}

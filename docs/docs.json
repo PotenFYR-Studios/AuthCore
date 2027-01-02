@@ -1,0 +1,386 @@
+{
+  "$schema": "https://docs.potenfyr.in/docs.schema.json",
+  "category": "Minecraft Tooling",
+  "logo": "assets/logo.png",
+  "pages": [
+    {
+      "slug": "overview",
+      "title": "AuthCore",
+      "summary": "Minecraft authentication for Fabric, Forge and NeoForge. Choose a matching jar and configure login for your server.",
+      "blocks": [
+        {
+          "type": "heading",
+          "text": "Choose a build"
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Minecraft",
+            "Loader",
+            "Jar range",
+            "Java"
+          ],
+          "rows": [
+            [
+              "1.21.4",
+              "Fabric",
+              "1.20.2–1.21",
+              "21"
+            ],
+            [
+              "1.20.4",
+              "Forge",
+              "1.20.2–1.20.4",
+              "17"
+            ],
+            [
+              "26.1–26.3",
+              "NeoForge",
+              "26.1–26.3",
+              "25"
+            ]
+          ]
+        },
+        {
+          "type": "link",
+          "text": "See all 15 builds in the server guide",
+          "href": "/repo/authcore/guide.html"
+        },
+        {
+          "type": "note",
+          "text": "Forge 1.16.5 and Minecraft 26.4–26.4.1 builds are experimental. Match the checksum to the download source because several builds share a version number."
+        },
+        {
+          "type": "heading",
+          "text": "Install on a server"
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Stop the server and back up the world and accounts together.",
+            "Replace the old jar in mods/. On Fabric, install the matching Fabric API.",
+            "Start once to generate config/authcore/. SQLite is the default database.",
+            "Review online-mode in server.properties and session.authentication in config/authcore/session.conf. Restart after changing the policy.",
+            "Join with a test account. Direct online-mode servers default to verified Java accounts. For password sign-in, follow the /register and /login prompts."
+          ]
+        },
+        {
+          "type": "link",
+          "text": "Configure Velocity or BungeeCord",
+          "href": "/repo/authcore/proxy.html"
+        },
+        {
+          "type": "link",
+          "text": "Download AuthCore releases",
+          "href": "https://github.com/PotenFYR-Studios/AuthCore/releases"
+        },
+        {
+          "type": "heading",
+          "text": "Architecture"
+        },
+        {
+          "type": "architecture",
+          "stages": [
+            "Player connects",
+            "AuthCore checks session",
+            "Login or registration"
+          ]
+        },
+        {
+          "type": "source",
+          "path": "src/main/java/in/potenfyr/authcore/network/WebPanel.java",
+          "text": "Explore the implementation"
+        },
+        {
+          "type": "heading",
+          "text": "Configuration"
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Setting",
+            "Purpose"
+          ],
+          "rows": [
+            [
+              "language",
+              "Select the messages shown to players."
+            ],
+            [
+              "cacheMaxUsers",
+              "Limit the number of users held in memory."
+            ]
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "The Java configuration model includes language, debugMode and cacheMaxUsers. Start the server once and edit the generated configuration files. For login policy use the session block in session.conf."
+        },
+        {
+          "type": "source",
+          "path": "src/main/java/in/potenfyr/authcore/models/Config.java",
+          "text": "Configuration reference"
+        },
+        {
+          "type": "heading",
+          "text": "Verification"
+        },
+        {
+          "type": "details",
+          "title": "How do I check the result?",
+          "text": "Start a test server with the matching loader. Join with a new account, register, then reconnect to check the session policy."
+        },
+        {
+          "type": "heading",
+          "text": "Workflows"
+        },
+        {
+          "type": "source",
+          "path": ".github/workflows/ci.yml",
+          "text": "CI"
+        }
+      ]
+    },
+    {
+      "slug": "operator-guide",
+      "title": "Validate a login policy",
+      "summary": "Follow a first run, verify the result and diagnose a common failure in AuthCore.",
+      "blocks": [
+        {
+          "type": "heading",
+          "text": "Before you start"
+        },
+        {
+          "type": "paragraph",
+          "text": "Match the server version and loader to one build in the overview. Stop the server and put that single jar in mods. Back up the existing configuration and account database before an upgrade."
+        },
+        {
+          "type": "heading",
+          "text": "First run"
+        },
+        {
+          "type": "paragraph",
+          "text": "Start once to create config/authcore/. Check server.properties and the session block in session.conf together. The example keeps verified Java authentication and excludes unverified connections."
+        },
+        {
+          "type": "code",
+          "language": "text",
+          "text": "online-players = auth\noffline-players = disable\nmojang-auth = [session]"
+        },
+        {
+          "type": "heading",
+          "text": "Check the result"
+        },
+        {
+          "type": "paragraph",
+          "text": "Restart and run /authcore validate. Test with a verified account on a staging server. If your existing policy permits password accounts, verify registration and a second login separately."
+        },
+        {
+          "type": "details",
+          "title": "A returning player sees a different prompt",
+          "text": "Compare the verified identity, server mode and route selected in session.conf. Check whether the account was previously registered under a different policy before changing the database."
+        },
+        {
+          "type": "source",
+          "path": "src/main/java/in/potenfyr/authcore/models/Config.java",
+          "text": "Configuration reference"
+        }
+      ]
+    },
+    {
+      "slug": "system-design",
+      "title": "Architecture and settings",
+      "summary": "Trace AuthCore through its implementation and identify the settings that change the result.",
+      "blocks": [
+        {
+          "type": "heading",
+          "text": "How the parts fit together"
+        },
+        {
+          "type": "architecture",
+          "stages": [
+            "Connection",
+            "Identity check",
+            "Session decision",
+            "Authenticated player"
+          ]
+        },
+        {
+          "type": "paragraph",
+          "text": "A verified Java session and a local password account reach different decisions. SessionRoutes handles the transition between pending and authenticated states. A login prompt alone cannot prove the configured route is correct. Check the result after a disconnect and a fresh connection."
+        },
+        {
+          "type": "heading",
+          "text": "Settings and behavior"
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Control",
+            "What to check"
+          ],
+          "rows": [
+            [
+              "online-players",
+              "Choose how the server handles a verified session."
+            ],
+            [
+              "offline-players",
+              "The server value follows server.properties. The disable value refuses unverified joins."
+            ],
+            [
+              "mojang-auth",
+              "The session entry uses the verified connection result. Review policy changes before migrating existing names."
+            ],
+            [
+              "session.conf",
+              "Edit the existing session block. Keep the surrounding file intact."
+            ]
+          ]
+        },
+        {
+          "type": "heading",
+          "text": "Implementation map"
+        },
+        {
+          "type": "source",
+          "text": "Server startup and lifecycle",
+          "path": "src/main/java/in/potenfyr/authcore/AuthCoreServer.java"
+        },
+        {
+          "type": "source",
+          "text": "Session routing",
+          "path": "src/main/java/in/potenfyr/authcore/security/SessionRoutes.java"
+        },
+        {
+          "type": "source",
+          "text": "Login command",
+          "path": "src/main/java/in/potenfyr/authcore/command/Login.java"
+        },
+        {
+          "type": "source",
+          "text": "Integration API",
+          "path": "src/main/java/in/potenfyr/authcore/api/AuthCoreApi.java"
+        }
+      ]
+    },
+    {
+      "slug": "delivery-guide",
+      "title": "Tests and delivery",
+      "summary": "Run local checks and understand how changes to AuthCore reach users.",
+      "blocks": [
+        {
+          "type": "heading",
+          "text": "Local checks"
+        },
+        {
+          "type": "paragraph",
+          "text": "Run from the repository root in a clean checkout with the project toolchain installed."
+        },
+        {
+          "type": "code",
+          "language": "bash",
+          "text": "bash .github/scripts/test-version-guard.sh"
+        },
+        {
+          "type": "paragraph",
+          "text": "Check the version guard before building a loader matrix. Run the migration suite in its configured CI environment when account persistence changes."
+        },
+        {
+          "type": "source",
+          "text": "Inspect the check or its implementation",
+          "path": "test/security-src/AuthCoreMigrationTest.java"
+        },
+        {
+          "type": "heading",
+          "text": "Automation triggers"
+        },
+        {
+          "type": "paragraph",
+          "text": "The release job depends on the guard, migration, Windows, lint, merge and host checks. A push or manual run on master can replace release assets. Confirm the loader and Minecraft range on every jar."
+        },
+        {
+          "type": "source",
+          "text": "CI",
+          "path": ".github/workflows/ci.yml"
+        },
+        {
+          "type": "paragraph",
+          "text": "Triggered by push (branches master) · pull request (branches master) · workflow dispatch."
+        },
+        {
+          "type": "table",
+          "columns": [
+            "Job",
+            "Requires",
+            "Selected steps or reusable workflow"
+          ],
+          "rows": [
+            [
+              "migration",
+              "No prerequisite job",
+              "Rehearse read-only imports into disposable SQLite / Check PlayerEntryV1 fixtures, rollback and permission mapping"
+            ],
+            [
+              "windows-tests",
+              "No prerequisite job",
+              "Run the migration suite on Windows"
+            ],
+            [
+              "guard",
+              "No prerequisite job",
+              "Checkout repository / Version, changelog and matrix guard / Check matrix guard regressions"
+            ],
+            [
+              "lint",
+              "No prerequisite job",
+              "Checkout repository / actionlint"
+            ],
+            [
+              "build",
+              "No prerequisite job",
+              "Check 26.4.1 native command permissions and migrations / Upload variant jars / Upload test reports on failure"
+            ],
+            [
+              "merge",
+              "build",
+              "Collect variant jars / Verify jar count (one per build-matrix leg) / Upload merged jars (shared with host-tests and the stable release)"
+            ],
+            [
+              "host-tests",
+              "merge",
+              "Restore harness caches (server downloads) / Verify Forge 1.16.5 online session challenge / Verify 26.4 and 26.4.1 strict online and hybrid login routing"
+            ],
+            [
+              "release",
+              "guard, lint, merge, host-tests, migration, windows-tests",
+              "Extract changelog section for this version / Create or update the release for this version / Verify the published release"
+            ]
+          ]
+        },
+        {
+          "type": "heading",
+          "text": "Inspect a run"
+        },
+        {
+          "type": "steps",
+          "items": [
+            "Open Actions and match the branch and commit to the change you are checking.",
+            "Inspect the first failed job and its prerequisites. A skipped job may have a branch filter or a failed dependency.",
+            "For published artifacts, compare the revision and filename with the release or deployment record before distributing it."
+          ]
+        },
+        {
+          "type": "link",
+          "text": "View workflow runs",
+          "href": "https://github.com/PotenFYR-Studios/AuthCore/actions"
+        },
+        {
+          "type": "link",
+          "text": "Browse release history",
+          "href": "https://github.com/PotenFYR-Studios/AuthCore/releases"
+        }
+      ]
+    }
+  ]
+}
