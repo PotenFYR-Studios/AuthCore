@@ -332,21 +332,21 @@ Each filename links to its **Modrinth 1.0.3 version page**. You can also [filter
 
 | Modrinth download | Minecraft versions | Loader | Java | Notes |
 |:---|:---|:---:|:---:|:---|
-| [`authcore-1.16-1.18-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/PeQru8Sc) | **1.16 – 1.18.2** | Fabric | 17 | Intermediary mappings era |
-| [`authcore-1.16.5-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/S3qXZ1xa) | **1.16.5** | Forge | 17 | Experimental, use Forge 36.2.42 and the JVM flags below |
-| [`authcore-1.16-1.18-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/rKaeuqna) | **1.17.1 – 1.18.2** | Forge | 17 | Use Forge 37.1.1 on 1.17.1 |
-| [`authcore-1.19-1.20-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/gNd2NcJB) | **1.19 – 1.20.1** | Fabric | 17 | Intermediary mappings era |
-| [`authcore-1.19-1.20-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/sqXEwfzV) | **1.19 – 1.20.1** | Forge | 17 | Use Forge 41.1.0 on 1.19 |
-| [`authcore-1.20.2-1.20.4-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/gbUzj5GW) | **1.20.2 – 1.20.4** | Forge | 17 | Last SRG-named Forge line |
-| [`authcore-1.20.2-1.21-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/x5Mf0LfZ) | **1.20.2 – 1.21.11** | Fabric | 21 | Intermediary mappings era |
-| [`authcore-1.20.6-1.21-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/q6sG2r0S) | **1.20.6 – 1.21.11** | Forge | 21 | Forge has no 1.20.5 or 1.21.2 build. |
-| [`authcore-1.20.2-1.21-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/Dsgs4xxj) | **1.20.2 – 1.21.11** | NeoForge | 21 | Mojang names at runtime |
-| [`authcore-26.1-26.3-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/MKkcvHuc) | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
-| [`authcore-26.1-26.3-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/3j38irjH) | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
-| [`authcore-26.1-26.3-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/8txquhrx) | **26.1 – 26.3** | NeoForge | 25 | Official Mojang names |
-| [`authcore-26.4.1-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/zOB6gByE) | **26.4 and 26.4.1** | Fabric | 25 | Experimental |
-| [`authcore-26.4.1-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/egrDZFL0) | **26.4 and 26.4.1** | Forge | 25 | Experimental |
-| [`authcore-26.4.1-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/z5EPZTt5) | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
+| [`authcore-1.16-1.18-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/Zbs80pQP) | **1.16 – 1.18.2** | Fabric | 17 | Intermediary mappings era |
+| [`authcore-1.16.5-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/dW6HnHyk) | **1.16.5** | Forge | 17 | Experimental, use Forge 36.2.42 and the JVM flags below |
+| [`authcore-1.16-1.18-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/q3U5pifb) | **1.17.1 – 1.18.2** | Forge | 17 | Use Forge 37.1.1 on 1.17.1 |
+| [`authcore-1.19-1.20-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/D4zm88fv) | **1.19 – 1.20.1** | Fabric | 17 | Intermediary mappings era |
+| [`authcore-1.19-1.20-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/TBOSPx7U) | **1.19 – 1.20.1** | Forge | 17 | Use Forge 41.1.0 on 1.19 |
+| [`authcore-1.20.2-1.20.4-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/R8TP0zvL) | **1.20.2 – 1.20.4** | Forge | 17 | Last SRG-named Forge line |
+| [`authcore-1.20.2-1.21-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/1TCbtyKp) | **1.20.2 – 1.21.11** | Fabric | 21 | Intermediary mappings era |
+| [`authcore-1.20.6-1.21-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/P8k7d7aE) | **1.20.6 – 1.21.11** | Forge | 21 | Forge has no 1.20.5 or 1.21.2 build. |
+| [`authcore-1.20.2-1.21-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/kVNnbUx5) | **1.20.2 – 1.21.11** | NeoForge | 21 | Mojang names at runtime |
+| [`authcore-26.1-26.3-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/IfpmJ8c0) | **26.1 – 26.3** | Fabric | 25 | Official Mojang names |
+| [`authcore-26.1-26.3-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/oeOC1IGo) | **26.1 – 26.3** | Forge | 25 | Official Mojang names |
+| [`authcore-26.1-26.3-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/pMiJSsHu) | **26.1 – 26.3** | NeoForge | 25 | Official Mojang names |
+| [`authcore-26.4.1-fabric-1.0.3.jar`](https://modrinth.com/mod/authcore/version/I2qkitRk) | **26.4 and 26.4.1** | Fabric | 25 | Experimental |
+| [`authcore-26.4.1-forge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/TimwPTN7) | **26.4 and 26.4.1** | Forge | 25 | Experimental |
+| [`authcore-26.4.1-neoforge-1.0.3.jar`](https://modrinth.com/mod/authcore/version/FOWAvx1Q) | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
 
 > [!NOTE]
 > **Fabric 1.16.4** was tested with Fabric API `0.42.0+1.16`. Use this build on 1.16.4. With `0.29.3+1.16`, Fabric API’s login networking registry kept disconnected players in memory after repeated joins.
