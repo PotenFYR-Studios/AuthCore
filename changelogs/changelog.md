@@ -12,17 +12,26 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
-### January 2, 2027 · Login presets and service outages
+### January 2, 2027 · Login settings, session outages and compatibility
 
-- Set `online-players`, `offline-players` and `mojang-auth` in the session block of `config/authcore/session.conf`. Existing login rules migrate automatically. [Setup and tradeoffs](https://github.com/PotenFYR-Studios/AuthCore/blob/master/README.md#login-modes-and-account-migration).
-- Optional HTTP CONNECT, SOCKS and retry routes handle session outages. Profile lookup only protects names. With [none], auth requires a local password for verified players.
-- Password-less links a verified profile and IP after password login, without expiry or client mods. Opt-in offline fingerprint login trusts shared IP and reproducible client details. Use password on public servers. Removed enable and the session and IP toggles. Customize errors in login-denials.
-- All loaders detect server mode on the first login packet. Offline servers skip Mojang checks for nil and name-based UUIDs. Set `debug-mode=true` in `config/authcore/settings.conf`, restart and search for `[Login]`.
-- Record the offline fingerprint after registration succeeds. Release pending login state with its connection so disconnected players can be collected.
+**Upgrading** — Replace the existing JAR for your loader and Minecraft version. Back up your database and configuration before restarting. AuthCore migrates existing login rules. Review the session block in `config/authcore/session.conf` after the first start.
+
+- New installations use `online-players=auth`, `offline-players=server` and `mojang-auth=[session]`. The server’s `online-mode` setting still applies. To require a password after premium verification, set `online-players=password`. For verified players only, set `offline-players=disable`.
+- Optional retry, HTTP CONNECT and SOCKS routes can retry Mojang session checks during outages. A rejected session stops verification. Profile lookups cannot prove account ownership. With `mojang-auth=[none]`, Minecraft-verified players using `auth` must enter a password.
+- **Offline fingerprint login is opt-in and carries impersonation risk.** Players sharing an IP can reproduce the same client settings and brand. Use `offline-players=password` on public mixed servers. Persistent links are separate from short reconnects and require no client mod.
+- For login diagnostics, set `debug-mode=true` in `config/authcore/settings.conf`, restart and search for `[Login]`. Logs show server mode, verification routes and login decisions. Customize disconnect messages in `login-denials`.
+
+[Login options and migration guide](https://github.com/PotenFYR-Studios/AuthCore/blob/v1.0.3/README.md#login-modes-and-account-migration)
+
+**Fixes**
+
+- Detect server mode on the first login packet. Record offline fingerprints only after registration succeeds and release pending login state when its connection closes.
 - Fixed world lookup on Forge 1.17.1, lobby effects on Fabric and NeoForge 1.20.2–1.20.4, plugin messages on older Forge and NeoForge builds, and Forge pack metadata on 1.21.9–1.21.11.
 - Stop leftover Forge configuration watchers at dedicated-server exit on Minecraft 1.21 and headless 1.21.9. Previously the process could stay alive after all dimensions were saved.
 - Serialized NeoForge 26.4.x connection filter updates to avoid intermittent vanilla client disconnects during configuration.
 - On Fabric 1.16.4, use Fabric API `0.42.0+1.16`. The networking registry in `0.29.3+1.16` retained disconnected players in local tests.
+
+**Local verification** — All 15 JARs passed on [100 server combinations](https://github.com/PotenFYR-Studios/AuthCore/blob/v1.0.3/test/verified-1.0.3.csv) across Fabric (42), Forge (34) and NeoForge (24). Tests covered registration, matching and changed fingerprints, short-term memory retention and shutdown. The clients used synthetic offline identities. These checks do not establish long-term memory stability or cover live Microsoft sign-in.
 
 ### December 31 build update
 
