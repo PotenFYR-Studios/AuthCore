@@ -112,14 +112,9 @@ public final class RedisManager {
   // ------------------------------------------------------------------
   // Network-wide single sign-on (SSO)
   //
-  // On login the session token is mirrored to Redis with a TTL. A player joining another
-  // server of the network can present that token (companion echo) and be trusted without
-  // entering the password again - true single sign-on across the server network.
-  // ------------------------------------------------------------------
+  private static final String SSO_PREFIX = "authcore:sso:verified:";
 
-  private static final String SSO_PREFIX = "authcore:sso:";
-
-  /** Publishes the SSO ticket (session token) after a successful login. */
+  /** Publishes the server-side SSO binding after a successful login. */
   public static void publishSso(UUID uuid, String token, int ttlMin) {
     ensureConnected();
     if (!isEnabled() || uuid == null || token == null) return;
@@ -130,7 +125,7 @@ public final class RedisManager {
     }
   }
 
-  /** Verifies an SSO ticket token against the network value (constant-time). */
+  /** Verifies a server-side SSO binding against the network value (constant-time). */
   public static boolean verifySso(UUID uuid, String token) {
     ensureConnected();
     if (!isEnabled() || uuid == null || token == null) return false;
@@ -140,17 +135,6 @@ public final class RedisManager {
       int diff = 0;
       for (int i = 0; i < stored.length(); i++) diff |= stored.charAt(i) ^ token.charAt(i);
       return diff == 0;
-    } catch (Exception err) {
-      return false;
-    }
-  }
-
-  /** Whether a remote server currently holds an SSO ticket for the player. */
-  public static boolean hasSso(UUID uuid) {
-    ensureConnected();
-    if (!isEnabled() || uuid == null) return false;
-    try (Jedis jedis = pool.getResource()) {
-      return jedis.exists(SSO_PREFIX + uuid);
     } catch (Exception err) {
       return false;
     }

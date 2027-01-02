@@ -5,6 +5,7 @@
   "compatibilityLevel": "${mixinCompatibilityLevel}",
   "mixins": [
     "ClientConnectionAccessor",
+    "ClientDetailsMixin",
     "CommandManagerIntMixin",
     "CommandManagerMixin",
     "CommandManagerSourceMixin",
@@ -30,6 +31,7 @@
     "ServerInteractPacketMixin",
     "ServerPlayerCombatMixin",
     "ServerPlayerDeathMixin",
+    "SessionServiceMixin",
     "ServerPremiumVerificationMixin"
   ],
   "injectors": {

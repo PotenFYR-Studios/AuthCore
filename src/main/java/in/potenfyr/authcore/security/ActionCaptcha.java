@@ -29,8 +29,7 @@ import net.minecraft.server.level.ServerPlayer;
  *   <li>fast reconnect loops.
  * </ul>
  *
- * <p>Trust signals subtract from the score: premium (Mojang-verified), valid companion session
- * token, previously trusted account, already passed the challenge this session. The player is
+ * <p>Trust signals subtract from the score: premium (Mojang-verified), previously trusted account, already passed the challenge this session. The player is
  * challenged only when the total reaches {@code bot-score-threshold}.
  *
  * <p>The challenge is a short PHYSICAL in-game task that only a real client produces:
@@ -261,13 +260,7 @@ public final class ActionCaptcha {
       breakdown.append("premium-").append(cfg.premiumScore).append(' ');
     }
 
-    // 10. Valid companion session-token resume (not just IP-only).
-    if (p != null && p.sessionTokenClaim != null && user.verifySessionToken(p.sessionTokenClaim)) {
-      score -= cfg.sessionTokenScore;
-      breakdown.append("sessionToken-").append(cfg.sessionTokenScore).append(' ');
-    }
-
-    // 11. Already passed the challenge earlier in this session.
+    // 10. Already passed the challenge earlier in this session.
     if (user.captchaVerified) {
       score -= cfg.alreadyVerifiedScore;
       breakdown.append("alreadyVerified-").append(cfg.alreadyVerifiedScore).append(' ');

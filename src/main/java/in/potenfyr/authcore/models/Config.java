@@ -395,6 +395,110 @@ public class Config {
 
   @ConfigSerializable
   public static class Session {
+    @Comment("""
+        Verified Java players: auth signs in after verification (uses password with mojang-auth=[none]),
+        password prompts every join,
+        password-less remembers a linked Minecraft profile and IP after a password login,
+        disable rejects verified players.""")
+    public String onlinePlayers = "auth";
+
+    @Comment("""
+        Unverified Java players: server follows server.properties (password on offline servers,
+        rejected on online servers). disable rejects. password prompts every join. password-less
+        opts direct offline Java accounts into indefinite IP, brand and client settings matching
+        after password login. WARNING: these are reproducible. Anyone sharing an IP and matching
+        settings could enter another account. For private servers only. Use password for public
+        servers. Missing details, changes, operators, MFA or proxy support require a password.
+        Both password options permit mixed access on supported online servers with
+        enforce-secure-profile=false. Restart after changes.""")
+    public String offlinePlayers = "server";
+
+    @Comment("""
+        [session] checks premium claims. On service outages append retry, "http://host:port"
+        or "socks://host:port" in preference order. One of each. Use trusted proxies without credentials.
+        Append profile to protect paid names at registration. This never grants premium access.
+        [none] skips AuthCore session checks on offline servers. Minecraft controls its own checks.""")
+    public java.util.List<String> mojangAuth = new java.util.ArrayList<>(java.util.List.of("session"));
+
+    public boolean validLoginPolicy() {
+      if ((!allowsOnlinePlayers() && !"disable".equals(onlinePlayers))
+          || (!allowsOfflinePlayers() && !"disable".equals(offlinePlayers))
+          || mojangAuth.isEmpty() || mojangAuth.size() > 5) return false;
+      int end = mojangAuth.size() - ("profile".equals(mojangAuth.get(mojangAuth.size() - 1)) ? 1 : 0);
+      if ("none".equals(mojangAuth.get(0))) return end == 1;
+      if (!"session".equals(mojangAuth.get(0))) return false;
+      var seen = new java.util.HashSet<String>();
+      for (int i = 1; i < end; i++) {
+        String route = mojangAuth.get(i);
+        if (route == null) return false;
+        if ("retry".equals(route)) {
+          if (!seen.add(route)) return false;
+          continue;
+        }
+        try {
+          var uri = java.net.URI.create(route);
+          if (!("http".equals(uri.getScheme()) || "socks".equals(uri.getScheme()))
+              || uri.getHost() == null || uri.getPort() < 1 || uri.getPort() > 65535
+              || uri.getUserInfo() != null || !uri.getPath().isEmpty() || uri.getQuery() != null
+              || uri.getFragment() != null || !seen.add(uri.getScheme())) return false;
+        } catch (IllegalArgumentException invalid) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    public boolean retrySession() {
+      return mojangAuth.contains("retry");
+    }
+
+    public String routeNames() {
+      if (!validLoginPolicy()) return "invalid";
+      return mojangAuth.stream().map(route -> route.split(":", 2)[0]).toList().toString();
+    }
+
+    public boolean reservePremiumNames() {
+      return mojangAuth.contains("profile");
+    }
+
+    public boolean mixedLogin() {
+      return !"server".equals(offlinePlayers) && allowsOfflinePlayers();
+    }
+
+    public boolean allowsOfflinePlayers() {
+      return "server".equals(offlinePlayers) || "password".equals(offlinePlayers) || passwordLess(false);
+    }
+
+    public boolean acceptsOffline(boolean onlineServer) {
+      return allowsOfflinePlayers() && (!onlineServer || (mixedLogin() && !proxySupport.enabled));
+    }
+
+    public boolean allowsOnlinePlayers() {
+      return "auth".equals(onlinePlayers) || "password".equals(onlinePlayers) || passwordLess(true);
+    }
+
+    public boolean verifiesPremium() {
+      return mojangAuth.contains("session");
+    }
+
+    public String playerPolicy(boolean verified) {
+      if (!verified) return offlinePlayers;
+      return "auth".equals(onlinePlayers) && !verifiesPremium() ? "password" : onlinePlayers;
+    }
+
+    public boolean premiumAutoLogin() {
+      return "auth".equals(playerPolicy(true));
+    }
+
+    public boolean passwordLess(boolean verified) {
+      return "password-less".equals(playerPolicy(verified));
+    }
+
+    public long reconnectWindowMs(boolean verified) {
+      if (!verified && "server".equals(offlinePlayers))
+        return Math.max(0L, timeoutMs);
+      return 0;
+    }
 
     @Comment(
         """
@@ -406,7 +510,9 @@ public class Config {
 
     @Comment(
         """
-                How long an authenticated session remains valid (in milliseconds).
+                Short reconnects require a verified identity and matching IP under offline-players=server.
+                Zero disables normal resume. The separate password-less option does not expire.
+                Independent of password-less account trust. password always prompts.
                 • Default: 3600000 ms (60 minutes)
                 • Reasonable range: 1200000-10800000 ms""")
     public int timeoutMs = 60 * 60 * 1000;
@@ -434,30 +540,10 @@ public class Config {
 
     @Comment(
         """
-                Persist sessions across reconnects.
-                • Strongly recommended to keep enabled.
-                • Default: true""")
-    public boolean enableSessions = true;
-
-    @Comment(
-        """
                 Immediately kick players when their session expires while online.
                 • false = more user-friendly (they can re-login instantly).
                 • Default: false""")
     public boolean kickAfterSessionTimeout = false;
-
-    @Comment(
-        """
-                Only silently resume an ACTIVE session when the player reconnects from the
-                same IP they last authenticated from.
-                • Protects against session hijacking (a stolen session token cannot resume
-                  the session from a different address).
-                • It does NOT block a normal /login: players whose ISP rotates their IP are
-                  still able to authenticate from the new address, which is then persisted.
-                  (Blocking the join instead would permanently lock those players out.)
-                • Strongly recommended to keep enabled.
-                • Default: true""")
-    public boolean sessionFromSameIPOnly = true;
 
     @ConfigSerializable
     public static class Authentication {
@@ -507,7 +593,7 @@ public class Config {
                     • Default: true""")
       public boolean allowBedrockPlayers = true;
 
-      @Comment("Trust unlinked Floodgate sessions with matching XUID and dot prefix. Reserves dot-prefixed names. Existing passwords remain required.")
+      @Comment("Trust unlinked Floodgate sessions with matching XUID and dot prefix. Reserves dot-prefixed names. Registered accounts follow the offline login policy.")
       public boolean floodgateAutoLogin = false;
 
       @Comment(
@@ -515,21 +601,6 @@ public class Config {
                     Allow Unique Usernames only into the Server
                     • Default: false (Server supports multiple same username with different uuid)""")
       public boolean lookUpByUsername = false;
-
-      @Comment(
-          """
-                    Automatically log in players with legitimate premium (Mojang) accounts without requiring a password.
-                    • Works on BOTH online-mode and offline-mode servers:
-                      - On online-mode servers the server's own session verification is used.
-                      - On offline-mode servers AuthCore runs the vanilla encryption handshake during
-                        login and verifies the session with the server's own Mojang session service -
-                        protected names stay reserved if verification fails.
-                    • Premium auto-login players are NEVER given an auto-generated password - their
-                      stored password stays null. If they later switch to offline mode they are
-                      asked to register a password.
-                    • Recommended for hybrid online/offline servers.
-                    • Default: true""")
-      public boolean premiumAutoLogin = true;
 
       @Comment(
           """
@@ -541,7 +612,7 @@ public class Config {
                     • The player keeps their OFFLINE UUID - inventory, permissions, whitelist and every
                       other mod's data are untouched. Safe to enable on existing servers.
                     • Only applies to sessions AuthCore verified with Mojang (requires
-                      premium-auto-login, an offline-mode server and proxy-support disabled).
+                      mojang-auth with session, an offline-mode server and proxy-support disabled).
                     • No effect on online-mode servers (vanilla already sends skins there).
                     • Default: true""")
       public boolean premiumSkins = true;
@@ -572,28 +643,9 @@ public class Config {
                       offline UUID (restore the '.authcore-bak' files, or move the files back by hand).
                     • Best enabled on a NEW server, or right after switching an online-mode server to
                       offline-mode (premium players then keep their existing data).
-                    • Requires premium-auto-login, an offline-mode server and proxy-support disabled.
+                    • Requires mojang-auth with session, an offline-mode server and proxy-support disabled.
                     • Default: false""")
       public boolean premiumRealUuid = false;
-
-      @Comment(
-          """
-                    Allow offline (cracked) players to join and register/login.
-                    • When false, ONLY players the server verified as genuine premium (Mojang)
-                      accounts may join - offline players are kicked with a clear message on
-                      arrival (and can never register/login/session-resume).
-                    • On online-mode servers vanilla already rejects offline players at login, so
-                      this mainly matters on offline-mode servers, where it effectively makes the
-                      server premium-only (online-mode players still auto-login through the handshake
-                      verification).
-                    • Default: true""")
-      public boolean allowOfflinePlayers = true;
-
-      @Comment("Explicitly allow offline UUID logins on online-mode=true servers. Requires allow-offline-players and a supported login hook.")
-      public boolean onlineModeHybrid = false;
-
-      @Comment("Check new offline Java names with Minecraft Services. Deny registration during lookup outages.")
-      public boolean reservePremiumNames = false;
 
       @Comment("Register /l and /reg when free. Requires a command dispatcher rebuild or restart.")
       public boolean shortAliases = false;
@@ -851,7 +903,7 @@ public class Config {
   @Comment(
       """
       Client detection and anti-bypass guard.
-      • Detects ghost clients, macro abuse, session theft and fake companion clients.
+      • Detects ghost clients, macro abuse, session theft and packet floods.
       • Every signal raises the player's risk score; the decision matrix below decides the action.""")
   public ClientGuardConfig clientGuard = new ClientGuardConfig();
 
@@ -860,7 +912,7 @@ public class Config {
       """
       Authentication-intelligence: detections that harden the LOGIN/LOGOUT process itself -
       password spraying, per-IP login floods, 2FA brute force, guess-then-success logins,
-      registration farms, session-token replay and post-login account-takeover
+      registration farms and post-login account-takeover
       patterns. Every trigger writes a security log + webhook alert.""")
 
   public AuthIntelligenceConfig authIntelligence = new AuthIntelligenceConfig();
@@ -868,9 +920,8 @@ public class Config {
   /** Network-wide single sign-on (Redis). */
   @Comment(
       """
-      Single sign-on across a server network. When enabled, a player who logs in on one
-      server of the network (Redis-backed) is trusted on the others - no password needed
-      on the second join. Requires the Redis config to be enabled. Default: false""")
+      Network single sign-on requires Redis, a shared account, fresh verification and matching IP.
+      Password-only policies and second factors still require login. Default: false""")
   public SsoConfig sso = new SsoConfig();
 
   @ConfigSerializable
@@ -885,11 +936,6 @@ public class Config {
                 the others). Default: 30""")
     public int sessionTtlMin = 30;
 
-    @Comment(
-        """
-                Also trust vanilla clients (no companion session token) when a remote session
-                exists. Less secure - an attacker on the same IP could impersonate. Default: false""")
-    public boolean trustVanilla = false;
   }
 
 
@@ -929,7 +975,7 @@ public class Config {
                 0 = disabled. Default: 15""")
     public int payloadRatePerSec = 15;
 
-    @Comment("Exact play-channel IDs to block during limbo. Leave negotiation and companion channels enabled.")
+    @Comment("Exact play-channel IDs to block during limbo. Leave negotiation channels enabled.")
     public java.util.List<String> blockedLobbyChannels = new java.util.ArrayList<>();
 
     @Comment(
@@ -949,22 +995,8 @@ public class Config {
                 Default: 70""")
     public int riskKickThreshold = 70;
 
-    @Comment(
-        """
-                Companion attestation: re-issue a random challenge every N seconds while the
-                player is in the lobby. 0 = challenge only once at join. Default: 30""")
-    public int reChallengeIntervalSec = 30;
 
-    @Comment(
-        """
-                Challenge response timeout in seconds. Default: 10""")
-    public int challengeTimeoutSec = 10;
 
-    @Comment(
-        """
-                Raise the risk score when a client claims the AuthCore companion but fails
-                the attestation challenge. Default: 40""")
-    public int companionSpoofRisk = 40;
 
     @Comment(
         """
@@ -987,20 +1019,10 @@ public class Config {
 
     @Comment(
         """
-                Require the companion attestation + session token for session resume.
-                Vanilla clients (no companion) fall back to IP-only resume with a risk penalty.
-                Default: true""")
-    public boolean requireTokenForResume = true;
-
-    @Comment(
-        """
                 Look-pattern bot detection: analyze camera-movement regularity every N seconds.
                 Bots have machine-precision look deltas; humans have natural variation.
                 0 = disabled. Default: 15""")
     public int lookPatternCheckIntervalSec = 15;
-
-    @Comment("Risk penalty applied when a vanilla client resumes a session by IP only. Default: 10")
-    public int vanillaResumeRisk = 10;
 
     @Comment(
         """
@@ -1230,8 +1252,6 @@ public class Config {
     @Comment("Mass-registration detection (bot farms) + temporary block. Default: true")
     public RegistrationFarmConfig registrationFarm = new RegistrationFarmConfig();
 
-    @Comment("Session-token replay detection (token claimed from a different IP). Default: true")
-    public SessionReplayConfig sessionReplay = new SessionReplayConfig();
 
     @Comment("Post-login account-takeover pattern (new device + password change). Default: true")
     public AtoPatternConfig atoPattern = new AtoPatternConfig();
@@ -1319,13 +1339,6 @@ public class Config {
 
     @Comment("Temporarily block the IP from registering after the threshold (minutes; 0 = alert only). Default: 60")
     public int blockMinutes = 60;
-  }
-
-  @ConfigSerializable
-  public static class SessionReplayConfig {
-
-    @Comment("Enable session-token replay detection. Default: true")
-    public boolean enabled = true;
   }
 
   @ConfigSerializable
@@ -2140,7 +2153,7 @@ public class Config {
                 Apply permanent blindness effect to lobby players.
                 • WARNING: blindness blocks the CHAT window on the client, which makes
                   /register and /login unusable - only enable this if you provide another
-                  way to authenticate (e.g. the client companion).
+                  way to authenticate, such as a supported server dialog.
                 • Default: false""")
     public boolean applyBlindnessEffect = false;
 
@@ -2221,7 +2234,7 @@ public class Config {
                     Bot-score threshold. Every login is scored across many signals (ghost
                     pattern, ClientGuard risk, instant login, failed attempts, missing 2FA,
                     fresh account, fast rejoin) and the player is challenged when the total
-                    reaches this value. Trust signals (premium, session token, trusted
+                    reaches this value. Trust signals (premium, trusted
                     account, already-verified) subtract from the score.
                     • Default: 60""")
       public int botScoreThreshold = 60;
@@ -2270,11 +2283,6 @@ public class Config {
                     authenticated them at join. Default: 20""")
       public int premiumScore = 20;
 
-      @Comment(
-          """
-                    Score subtracted when the session was resumed with a valid companion
-                    session token (not just by IP). Default: 20""")
-      public int sessionTokenScore = 20;
 
       @Comment(
           """

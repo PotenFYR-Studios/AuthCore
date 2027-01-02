@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import in.potenfyr.authcore.AuthCoreServer;
+import in.potenfyr.authcore.security.VerifiedLogin;
 import in.potenfyr.authcore.util.Database;
 import in.potenfyr.authcore.security.Encrypter;
 import in.potenfyr.authcore.network.McApiManager;
@@ -207,16 +208,21 @@ public class User {
   /** Supplier edition for if the user is a bedrock/java! */
   public Supplier<Boolean> isBedrock = () -> McApiManager.isBedrockPlayer(uuid);
 
-  /**
-   * Supplier edition for if the user's session is active! Checks if sessions are enabled, last
-   * authentication is recent, and within timeout.
-   */
-  public Supplier<Boolean> isActiveSession =
-      () ->
-          (this.lastAuthenticatedMs > 0)
-              && (AuthCoreServer.config.session.enableSessions)
-              && ((System.currentTimeMillis() - this.lastAuthenticatedMs)
-                  < AuthCoreServer.config.session.timeoutMs);
+  // Reconnecting must not extend the original password deadline.
+  private transient long passwordProofMs;
+  private transient long passwordWindowMs;
+  private transient UUID passwordProofId;
+  public transient UUID verifiedAccountId;
+  private transient boolean fingerprintEligible;
+  private transient long fingerprintDeadline;
+  private transient String passwordProofIp;
+
+  public Supplier<Boolean> isActiveSession = () -> {
+    long age = System.currentTimeMillis() - passwordProofMs;
+    return passwordProofMs > 0 && age >= 0 && age < passwordWindowMs
+        && passwordProofId != null && passwordProofId.equals(this.verifiedAccountId)
+        && age < AuthCoreServer.config.session.reconnectWindowMs(this.verifiedThisJoin);
+  };
 
   public enum SessionState { SIGNED_OUT, LIMBO, AUTHENTICATED }
   private transient volatile SessionState state = SessionState.SIGNED_OUT;
@@ -240,7 +246,7 @@ public class User {
 
   public boolean invite(ServerPlayer target) {
     if (!isActive || player.get() != target || !isInLobby.get() || isRegistered.get()
-        || Boolean.TRUE.equals(isPremium)) return false;
+        || (isPremium && !verifiedThisJoin)) return false;
     invitedPlayer = target;
     invitationExpires = System.nanoTime() + java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
     return true;
@@ -265,6 +271,10 @@ public class User {
   public void endSession() {
     invitedPlayer = null;
     verifiedThisJoin = false;
+    verifiedAccountId = null;
+    fingerprintEligible = false;
+    fingerprintDeadline = 0;
+    TaskScheduler.getInstance().stopTask(sessionTimeoutId);
     mfaVerified = false;
     passwordProvenOn = null;
     transition(SessionState.SIGNED_OUT);
@@ -603,6 +613,7 @@ public class User {
       return false;
     }
     in.potenfyr.authcore.network.RedisManager.removeSession(uuid);
+    VerifiedLogin.replace(uuid, null);
     in.potenfyr.authcore.network.RedisManager.removeSso(uuid);
     lastAccess.remove(uuid);
     users.remove(uuid, this);
@@ -741,6 +752,8 @@ public class User {
     passwordEncryption = algorithm;
     password = hash;
     invitedPlayer = null;
+    // Registration can log in synchronously. Bind proof only after the credential commit.
+    if (player != null && player.connection == connection) passwordProvenOn = connection;
 
     // Auto-whitelist support: add the registered account to the vanilla whitelist
     if (AuthCoreServer.config.session.autoWhitelist.enabled
@@ -756,8 +769,8 @@ public class User {
     }
 
     if (AuthCoreServer.config.session.authentication.allowLoginAfterRegistration
-        || (this.isPremium && AuthCoreServer.config.session.authentication.premiumAutoLogin))
-      this.login(player);
+        || (this.isPremium && AuthCoreServer.config.session.premiumAutoLogin()))
+      this.loginAfterPassword(player);
     else if (this.isInLobby.get()) {
       this.lobby.unlock();
       AuthCoreServer.LOGGER.toKick(
@@ -765,23 +778,128 @@ public class User {
     }
   }
 
-  /**
-   * Login function for authenticate user after successful result!
-   *
-   * @param player the server player entity
-   */
+  public void loginAfterPassword(ServerPlayer player) {
+    finishLogin(player, true);
+  }
+
+  private String verifiedBinding(ServerPlayer target) {
+    return VerifiedLogin.proof(uuid, username, verifiedAccountId, target.getIpAddress(), password);
+  }
+
+  private VerifiedLogin.ClientDetails clientDetails() {
+    Object socket = in.potenfyr.authcore.compat.Compat.networkConnection(connection);
+    return socket instanceof VerifiedLogin.ClientDetails details ? details : null;
+  }
+
+  private String offlineBinding(ServerPlayer target) {
+    var policy = AuthCoreServer.config.session;
+    if (!fingerprintEligible || verifiedAccountId != null || verifiedThisJoin || isPremium
+        || premiumDowngradePending || !policy.passwordLess(false) || policy.proxySupport.enabled
+        || server.get() == null || in.potenfyr.authcore.compat.Compat.isOperator(server.get(), target)
+        || !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid)) return null;
+    var details = clientDetails();
+    if (details == null || details.authCore$brand() == null || details.authCore$settings() == null) {
+      AuthCoreServer.LOGGER.login("{} | fingerprint data unavailable | capture={}, brand={}, settings={}",
+          username, details != null, details != null && details.authCore$brand() != null,
+          details != null && details.authCore$settings() != null);
+      return null;
+    }
+    return VerifiedLogin.offlineProof(uuid, username, target.getIpAddress(),
+        password, details.authCore$brand(), details.authCore$settings());
+  }
+
+  public boolean tryResume(ServerPlayer target, boolean bedrock) {
+    var policy = AuthCoreServer.config.session;
+    fingerprintEligible = !bedrock && verifiedAccountId == null && !verifiedThisJoin
+        && !isPremium && !premiumDowngradePending && policy.passwordLess(false)
+        && !policy.proxySupport.enabled && AuthCoreServer.isServerDetected()
+        && server.get() != null && !in.potenfyr.authcore.compat.Compat.isOperator(server.get(), target)
+        && in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid);
+    if (fingerprintEligible && isRegistered.get()) {
+      var details = clientDetails();
+      if (details != null && (details.authCore$brand() == null || details.authCore$settings() == null)) {
+        fingerprintDeadline = System.currentTimeMillis() + 5000L;
+        AuthCoreServer.LOGGER.login("{} | waiting up to 5s for client brand and settings in lobby", username);
+        return false;
+      }
+    }
+    boolean accepted = resume(target);
+    if (!accepted && verifiedAccountId == null && policy.passwordLess(false))
+      AuthCoreServer.LOGGER.login("{} | offline fingerprint | {}", username,
+          !isRegistered.get() ? "registration required" : !fingerprintEligible ? "ineligible, password required"
+              : "no eligible match, password required");
+    return accepted;
+  }
+
+  public void checkPendingFingerprint(long now) {
+    if (fingerprintDeadline == 0) return;
+    var target = player.get();
+    if (!inLimbo(target) || passwordCheckInFlight.get() || now >= fingerprintDeadline) {
+      fingerprintDeadline = 0;
+      if (inLimbo(target)) AuthCoreServer.LOGGER.login("{} | fingerprint wait ended, continue password login", username);
+      return;
+    }
+    var details = clientDetails();
+    if (details == null || details.authCore$brand() == null || details.authCore$settings() == null) return;
+    fingerprintDeadline = 0;
+    if (!resume(target)) AuthCoreServer.LOGGER.login("{} | offline fingerprint unavailable, changed or ineligible. Password required", username);
+  }
+
+  private boolean resume(ServerPlayer target) {
+    long now = System.currentTimeMillis();
+    var policy = AuthCoreServer.config.session;
+    if (!policy.validLoginPolicy()
+        || (verifiedThisJoin ? !policy.allowsOnlinePlayers() : !policy.acceptsOffline(AuthCoreServer.isServerOnline()))
+        || !isActive || target != player.get() || target.connection != connection
+        || !isRegistered.get() || passwordCheckInFlight.get() || StringUtils.isNotBlank(authSecret)
+        || (policy.authentication.emailOtpSupport && StringUtils.isNotBlank(email))
+        || "password".equals(policy.playerPolicy(verifiedThisJoin))
+        || !uuid.equals(target.getUUID()) || !username.equals(target.getName().getString())
+        || premiumDowngradePending || (!verifiedThisJoin && isPremium)
+        || lockUntilMs > now || kickCooldownUntilMs > now) return false;
+    boolean offline = verifiedAccountId == null;
+    if (offline) {
+      var profile = in.potenfyr.authcore.security.ClientGuard.profile(target);
+      if (!fingerprintEligible || failedLoginStreak > 0 || loginAttempts > 0 || riskScore >= 40
+          || profile == null || profile.risk >= policy.clientGuard.riskAlertThreshold) return false;
+    }
+    String proof = offline ? offlineBinding(target) : verifiedBinding(target);
+    if (proof == null) return false;
+    boolean linked = policy.passwordLess(verifiedThisJoin) && VerifiedLogin.matches(uuid, proof);
+    boolean recent = !offline && isActiveSession.get() && target.getIpAddress().equals(passwordProofIp);
+    if (!linked && !recent && (offline || !policy.sso.enabled
+        || !in.potenfyr.authcore.network.RedisManager.verifySso(uuid, proof))) return false;
+    finishLogin(target, false);
+    if (!isAuthenticated.get()) return false;
+    AuthCoreServer.LOGGER.login("{} | reconnect accepted | {}", username,
+        offline ? "offline fingerprint matched (unverified)" : linked ? "linked identity" : recent ? "recent verified login" : "verified network login");
+    AuthCoreServer.LOGGER.toUser(true, connection, AuthCoreServer.messages.promptUserSessionResumed);
+    return true;
+  }
+
   public void login(ServerPlayer player) {
+    finishLogin(player, false);
+  }
+
+  private void finishLogin(ServerPlayer player, boolean passwordLogin) {
     if (player == null || !isActive || player != this.player.get() || users.get(uuid) != this
         || !bindJoinedId(player.getUUID())) return;
     if (this.isInLobby.get()) this.lobby.unlock();
     if (this.isInLobby.get() || !isActive || player != this.player.get()) return;
 
+    fingerprintDeadline = 0;
     this.loginAttempts = 0;
     this.failedLoginStreak = 0;
     this.failed2faAttempts = 0;
     this.kickCooldownUntilMs = 0;
     this.lockUntilMs = 0;
     this.lastAuthenticatedMs = System.currentTimeMillis();
+    if (passwordLogin) {
+      passwordProofMs = lastAuthenticatedMs;
+      passwordProofId = verifiedAccountId;
+      passwordProofIp = player.getIpAddress();
+      passwordWindowMs = AuthCoreServer.config.session.reconnectWindowMs(verifiedThisJoin);
+    }
     this.lastKickedMs = 0;
     this.kickAttempts = 0;
     this.violationCount = 0;
@@ -829,18 +947,18 @@ public class User {
     this.isInCombatPenalty = false;
     this.lastCombatDetectMs = 0;
 
-    // Rotate the session token on every login (anti session-fixation); the raw token is
-    // handed to the client companion which echoes it on the next join to resume the session.
-    String freshToken = issueSessionToken();
-    if (this.connection != null && freshToken != null)
-      in.potenfyr.authcore.network.AuthInterop.sendCompanion(
-          this.connection.player,
-          in.potenfyr.authcore.security.ClientGuard.MSG_SESSION_TOKEN + "|" + freshToken);
-
-    // Network-wide SSO: mirror the token to Redis so other servers trust this login.
-    if (AuthCoreServer.config.session.sso.enabled && freshToken != null)
-      in.potenfyr.authcore.network.RedisManager.publishSso(
-          this.uuid, freshToken, AuthCoreServer.config.session.sso.sessionTtlMin);
+    if (passwordLogin) {
+      var policy = AuthCoreServer.config.session;
+      String proof = verifiedBinding(player);
+      boolean remember = policy.passwordLess(verifiedThisJoin);
+      String binding = verifiedAccountId == null && passwordProvenOn(player.connection)
+          ? offlineBinding(player) : proof;
+      boolean stored = VerifiedLogin.replace(uuid, remember ? binding : null);
+      if (remember) AuthCoreServer.LOGGER.login("{} | account link | {}", username,
+          stored && binding != null ? "saved" : "unavailable, password required on next login");
+      if (policy.sso.enabled && proof != null && !"password".equals(policy.playerPolicy(verifiedThisJoin)))
+        in.potenfyr.authcore.network.RedisManager.publishSso(uuid, proof, policy.sso.sessionTtlMin);
+    }
 
     this.update("Logged in");
 
@@ -849,23 +967,20 @@ public class User {
         "login", this.username, "logged in (server " + in.potenfyr.authcore.network.RedisManager.SERVER_ID + ")");
     in.potenfyr.authcore.network.RedisManager.publishSession(this.uuid, this.username);
 
-    if (AuthCoreServer.config.session.enableSessions) {
-      // Stop the PREVIOUS session's timeout first: a session resume calls login() again,
-      // and without this the old timer stayed armed - it fired at the ORIGINAL deadline
-      // and kicked freshly-authenticated players long before their real timeout.
-      TaskScheduler.getInstance().stopTask(this.sessionTimeoutId);
+    TaskScheduler.getInstance().stopTask(this.sessionTimeoutId);
+    long window = AuthCoreServer.config.session.reconnectWindowMs(verifiedThisJoin);
+    if (window > 0 && AuthCoreServer.config.session.kickAfterSessionTimeout) {
       this.sessionTimeoutId =
           TaskScheduler.getInstance()
               .setTimeout(
                   () -> {
-                    if (AuthCoreServer.config.session.enableSessions
-                        && AuthCoreServer.config.session.kickAfterSessionTimeout
+                    if (AuthCoreServer.config.session.kickAfterSessionTimeout
                         && this.isAuthenticated.get()
                         && this.isActive
                         && this.connection != null)
                       this.logout(AuthCoreServer.messages.promptUserSessionExpired);
                   },
-                  AuthCoreServer.config.session.timeoutMs);
+                  passwordProofMs > 0 ? Math.max(1L, Math.min(window, passwordWindowMs) - (lastAuthenticatedMs - passwordProofMs)) : window);
     }
 
     // Tell other mods / the proxy that this player is now authenticated. Centralized here so
@@ -906,9 +1021,11 @@ public class User {
   }
 
   private void clearResume() {
+    VerifiedLogin.replace(uuid, null);
     this.lastAuthenticatedMs = 0;
-    this.sessionTokenHash = null;
-    this.sessionTokenIssuedMs = 0;
+    this.passwordProofMs = 0;
+    this.passwordProofIp = null;
+    this.passwordProofId = null;
     in.potenfyr.authcore.network.RedisManager.removeSession(this.uuid);
     in.potenfyr.authcore.network.RedisManager.removeSso(this.uuid);
   }
@@ -918,7 +1035,6 @@ public class User {
     clearResume();
     this.loginAttempts = 0;
 
-    TaskScheduler.getInstance().stopTask(this.sessionTimeoutId);
     in.potenfyr.authcore.network.RedisManager.publishEvent("logout", this.username, "logged out");
 
     // Notify other mods / the proxy that this player is no longer authenticated
@@ -929,28 +1045,12 @@ public class User {
 
   }
 
-  /**
-   * Kick user from the server! (alt for logout)
-   *
-   * @param payload the kick message template
-   * @param args additional arguments for the message
-   */
-
-  /** Hash of the current session token (raw token is only ever handed to the client). */
-  public transient volatile String sessionTokenHash = null;
-
-  /** Timestamp when the current session token was issued (for TTL enforcement). */
-  public transient volatile long sessionTokenIssuedMs = 0;
-
-  /** Maximum session token age before it must be refreshed (default: 24h). */
-  public static final long SESSION_TOKEN_TTL_MS = 24L * 3600_000L;
-
   /** True when the current session satisfied a second factor (MFA step-up). */
   public transient volatile boolean mfaVerified = false;
 
   /**
    * The connection on which the player PROVED the password (/login with the password, /register,
-   * password recovery). A resumed session (same-IP session resume, SSO, companion token) or a
+   * password recovery). A resumed session (verified reconnect, SSO) or a
    * premium auto-login never sets it. Credential-destroying actions (/account set-password,
    * /account unregister) require it: otherwise anyone who merely RESUMED a session - e.g. a
    * second person behind the same IP within the session window - could replace the password or
@@ -972,52 +1072,11 @@ public class User {
   public transient volatile int failed2faAttempts = 0;
 
   /**
-   * Issues a fresh 256-bit session token, stores its hash and returns the raw token.
-   * The previous token is invalidated (session-fixation protection).
+   * Kick user from the server! (alt for logout)
+   *
+   * @param payload the kick message template
+   * @param args additional arguments for the message
    */
-  public String issueSessionToken() {
-    byte[] raw = new byte[32];
-    new java.security.SecureRandom().nextBytes(raw);
-    String token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-    this.sessionTokenHash = sha256(token);
-    this.sessionTokenIssuedMs = System.currentTimeMillis();
-    return token;
-  }
-
-  /** Constant-time verification of a claimed session token with TTL check. */
-  public boolean verifySessionToken(String claimed) {
-    if (claimed == null || this.sessionTokenHash == null) return false;
-    if (System.currentTimeMillis() - this.sessionTokenIssuedMs > SESSION_TOKEN_TTL_MS) {
-      AuthCoreServer.LOGGER.debug(
-          true,
-          "{} | session token expired (age {}ms, TTL {}ms) - clearing",
-          this.username,
-          System.currentTimeMillis() - this.sessionTokenIssuedMs,
-          SESSION_TOKEN_TTL_MS);
-      this.sessionTokenHash = null;
-      this.sessionTokenIssuedMs = 0;
-      return false;
-    }
-    return constantTimeEquals(this.sessionTokenHash, sha256(claimed));
-  }
-
-  private static String sha256(String value) {
-    try {
-      byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-      StringBuilder sb = new StringBuilder(digest.length * 2);
-      for (byte b : digest) sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
-      return sb.toString();
-    } catch (Exception e) {
-      return "";
-    }
-  }
-
-  private static boolean constantTimeEquals(String a, String b) {
-    if (a == null || b == null || a.length() != b.length()) return false;
-    int diff = 0;
-    for (int i = 0; i < a.length(); i++) diff |= a.charAt(i) ^ b.charAt(i);
-    return diff == 0;
-  }
   public void kick(in.potenfyr.authcore.models.Messages.KickTemplate payload, Object... args) {
     endSession();
     this.lastKickedMs = System.currentTimeMillis();

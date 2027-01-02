@@ -58,49 +58,6 @@ public final class AuthInterop {
     return sb.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII);
   }
 
-  // ------------------------------------------------------------------ companion
-  //
-  // The client companion (same jar, optional) talks to the server over the interop
-  // channel. Messages: HELLO|<proto> on join, CHALLENGE_RESP|<proto>|<mac> answers,
-  // SESSION_TOKEN_ECHO|<token> claims for resume. Server -> client: CHALLENGE and
-  // SESSION_TOKEN. All best-effort; vanilla clients simply never speak.
-
-  /** Sends a companion message to the client (no-op when the channel is disabled). */
-  public static void sendCompanion(ServerPlayer player, String line) {
-    Config.Session.InteropConfig cfg = interopConfig();
-    if (cfg == null || !cfg.enabled || player == null) return;
-    Compat.sendCustomPayload(player, cfg.channel, line.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-  }
-
-  /** Handles an incoming client -> server companion message (from the payload mixin). */
-  public static void handleCompanion(ServerPlayer player, String line) {
-    if (line == null || line.isEmpty() || player == null) return;
-    String[] parts = line.split("\\|", -1);
-    if (parts.length == 0) return;
-
-    switch (parts[0]) {
-      case in.potenfyr.authcore.security.ClientGuard.MSG_HELLO:
-        // Client claims the companion - mark it and issue the attestation challenge.
-        in.potenfyr.authcore.security.ClientGuard.Profile profile =
-            in.potenfyr.authcore.security.ClientGuard.profile(player);
-        if (profile != null) profile.claimsCompanion = true;
-        in.potenfyr.authcore.security.ClientGuard.issueChallenge(player);
-        break;
-
-      case in.potenfyr.authcore.security.ClientGuard.MSG_CHALLENGE_RESP:
-        if (parts.length >= 3) in.potenfyr.authcore.security.ClientGuard.verifyChallenge(player, parts[2]);
-        break;
-
-      case in.potenfyr.authcore.security.ClientGuard.MSG_SESSION_TOKEN_ECHO:
-        if (parts.length >= 2) in.potenfyr.authcore.security.ClientGuard.claimSessionToken(player, parts[1]);
-        break;
-
-      default:
-        // Unknown companion payload - not a signal (could be another mod on the channel).
-        break;
-    }
-  }
-
   private static Config.Session.InteropConfig interopConfig() {
     if (in.potenfyr.authcore.AuthCoreServer.config == null) return null;
     return in.potenfyr.authcore.AuthCoreServer.config.session.interop;

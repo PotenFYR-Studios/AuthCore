@@ -11,6 +11,39 @@ import org.spongepowered.configurate.objectmapping.meta.Comment;
 @ConfigSerializable
 public class Messages {
 
+  @Comment("Java login disconnects. Service failures and rejected sessions are different failures.")
+  public LoginDenials loginDenials = new LoginDenials();
+
+  @ConfigSerializable
+  public static class LoginDenials {
+    public String invalidPolicy = "The server login settings are invalid. Please contact a server admin.";
+    public String noRoute = "The server is not accepting Java logins. Please contact a server admin.";
+    public String verifiedDisabled = "This server does not allow verified Java sessions. Please contact a server admin.";
+    public String onlineOnly = "This server requires a verified Minecraft session. Sign in through the launcher and reconnect.";
+    public String offlineDisabled = "Offline logins are disabled on this server. Use a verified Minecraft session or contact a server admin.";
+    public String outageOnlineOnly = "Minecraft authentication is unavailable. This online server requires verification. Try again later or contact a server admin.";
+    public String outageOfflineDisabled = "Minecraft authentication is unavailable and this server does not allow offline players. Please contact a server admin.";
+    public String outageReconnect = "Minecraft authentication is unavailable. This connection could not be verified. Try again later or contact a server admin about local login.";
+    public String sessionRejected = "Minecraft could not verify your session. Sign out of the launcher, sign back in and reconnect.";
+    public String profileMismatch = "The verified profile does not match your login. Check the account selected in the launcher.";
+
+    public String unavailable(Config.Session policy, boolean online) {
+      if (!policy.validLoginPolicy()) return invalidPolicy;
+      if (policy.acceptsOffline(online)) return outageReconnect;
+      return online && "server".equals(policy.offlinePlayers) ? outageOnlineOnly : outageOfflineDisabled;
+    }
+
+    public String denied(Config.Session policy, boolean online, boolean verified) {
+      if (!policy.validLoginPolicy()) return invalidPolicy;
+      boolean local = policy.acceptsOffline(online);
+      if (!local && (!policy.allowsOnlinePlayers() || (!online && !policy.verifiesPremium()))) return noRoute;
+      if (verified) return policy.allowsOnlinePlayers() ? null : verifiedDisabled;
+      if (local) return null;
+      return online && "server".equals(policy.offlinePlayers) ? onlineOnly : offlineDisabled;
+    }
+  }
+
+
   @Comment(
       """
             Message shown to a player who has not yet registered.
@@ -2774,7 +2807,7 @@ public class Messages {
   @Comment(
       """
             Kick reason (shown to user as feedback): offline (cracked) players are not allowed on this server.
-            • Shown when session.authentication.allow-offline-players is false and the server did
+            • Shown when session.offline-players is disable and the server did
               not verify the player as a genuine premium (Mojang) account.
             • Delay: 0 seconds""")
   public KickTemplate promptUserOfflinePlayersNotAllowed =

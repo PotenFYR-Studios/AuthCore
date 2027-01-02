@@ -12,12 +12,17 @@ All notable changes to AuthCore, from the first alpha to the current release.
 
 ## [1.0.3] - 2026-11-08
 
-### January 1, 2027 · Login fixes across Fabric, Forge and NeoForge
+### January 2, 2027 · Login presets and service outages
 
-- Extended first-packet server mode detection and detailed login logs to 1.16–26.3, including dedicated Forge 1.16.5. Strict online verification stays enabled.
-- Offline servers skip Mojang checks for nil and name-based UUIDs. Random v4 UUIDs still trigger premium verification. Clients without a UUID use stored account rules. For password-only servers set `premium-auto-login=false` under `session.authentication` in `config/authcore/session.conf`.
-- Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]` to see settings, UUID version, timings, session checks, lobby transitions and disconnect guidance.
-- 26.4.x also reduces repeated lobby messages. Tested Forge 68.0.2 and NeoForge 26.4.1.9-beta. For duplicate `neoforge:vanilla_filter` on 26.4.1.7-beta try 26.4.1.9-beta.
+- Set `online-players`, `offline-players` and `mojang-auth` in the session block of `config/authcore/session.conf`. Existing login rules migrate automatically. [Setup and tradeoffs](https://github.com/PotenFYR-Studios/AuthCore/blob/master/README.md#login-modes-and-account-migration).
+- Optional HTTP CONNECT, SOCKS and retry routes handle session outages. Profile lookup only protects names. With [none], auth requires a local password for verified players.
+- Password-less links a verified profile and IP after password login, without expiry or client mods. Opt-in offline fingerprint login trusts shared IP and reproducible client details. Use password on public servers. Removed enable and the session and IP toggles. Customize errors in login-denials.
+- All loaders detect server mode on the first login packet. Offline servers skip Mojang checks for nil and name-based UUIDs. Set `debug-mode=true` in `config/authcore/settings.conf`, restart and search for `[Login]`.
+- Record the offline fingerprint after registration succeeds. Release pending login state with its connection so disconnected players can be collected.
+- Fixed world lookup on Forge 1.17.1, lobby effects on Fabric and NeoForge 1.20.2–1.20.4, plugin messages on older Forge and NeoForge builds, and Forge pack metadata on 1.21.9–1.21.11.
+- Stop leftover Forge configuration watchers at dedicated-server exit on Minecraft 1.21 and headless 1.21.9. Previously the process could stay alive after all dimensions were saved.
+- Serialized NeoForge 26.4.x connection filter updates to avoid intermittent vanilla client disconnects during configuration.
+- On Fabric 1.16.4, use Fabric API `0.42.0+1.16`. The networking registry in `0.29.3+1.16` retained disconnected players in local tests.
 
 ### December 31 build update
 

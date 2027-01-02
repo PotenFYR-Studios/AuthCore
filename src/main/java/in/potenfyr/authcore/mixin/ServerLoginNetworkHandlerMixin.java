@@ -69,18 +69,19 @@ abstract class ServerLoginNetworkHandlerMixin {
 
     // Online-mode server: vanilla would reject this offline-UUID client at its own session
     // check ("Failed to verify username!"). Hybrid mode - when offline-mode players are
-    // allowed (allow-offline-players, default true), accept them through vanilla's offline
+    // allowed by offline-players, accept them through vanilla's offline
     // accept flow instead (no session check, offline UUID kept); when disallowed, disconnect
     // with a clear message.
     if (AuthCoreServer.isServerOnline()) {
-      if (!AuthCoreServer.config.session.authentication.onlineModeHybrid
-          || AuthCoreServer.config.session.proxySupport.enabled) return;
-      if (!AuthCoreServer.config.session.authentication.allowOfflinePlayers) {
-        AuthCoreServer.LOGGER.login("{} | hybrid login rejected | allow-offline-players=false",
-            in.potenfyr.authcore.util.Sanitizer.logDetail(username));
+      var policy = AuthCoreServer.config.session;
+      if (policy.proxySupport.enabled) return;
+      String denial = AuthCoreServer.messages.loginDenials.denied(policy, true, false);
+      if (denial != null) {
+        AuthCoreServer.LOGGER.login("{} | online server rejected offline UUID | offline-players={}",
+            in.potenfyr.authcore.util.Sanitizer.logDetail(username), policy.offlinePlayers);
         this.disconnect(
             in.potenfyr.authcore.compat.Compat.text(
-                    AuthCoreServer.messages.promptUserOfflinePlayersNotAllowed.logout.text)
+                    denial)
                 .withStyle(style -> style.withColor(ChatFormatting.RED)));
         ci.cancel();
         return;

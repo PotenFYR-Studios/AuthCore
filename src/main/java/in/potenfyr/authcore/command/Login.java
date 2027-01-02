@@ -303,10 +303,8 @@ public class Login {
       AuthCoreServer.LOGGER.login("{} | credential checks passed", username);
       upgradeHashIfNeeded(user, password);
 
-      // The password just proved ownership: this account uses offline-mode auth, so the
-      // downgrade may be persisted NOW (the join path only downgrades in memory - a pre-auth
-      // join claiming a premium name must never be able to rewrite that account's stored mode).
-      if (user.isPremium || user.premiumDowngradePending) {
+      // A password required in addition to a verified Java session is not a switch to offline mode.
+      if (!user.verifiedThisJoin && (user.isPremium || user.premiumDowngradePending)) {
         user.isPremium = false;
         user.premiumDowngradePending = false;
         user.update("Online-mode flag cleared after password login");
@@ -316,7 +314,7 @@ public class Login {
       final int failuresBeforeLogin = Math.max(user.loginAttempts, user.failedLoginStreak);
 
       user.passwordProvenOn = player.connection;
-      user.login(player); // broadcasts the auth state to other mods / the proxy
+      user.loginAfterPassword(player); // broadcasts the auth state to other mods / the proxy
 
       // Login-timing distribution analysis (bot-farm synchronized timers)
       in.potenfyr.authcore.security.AuthIntelligence.recordLoginTiming(

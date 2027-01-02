@@ -92,61 +92,39 @@ public class AuthCoreServer {
     return serverOnlineMode != null;
   }
 
-  /**
-   * UUIDs whose Minecraft profile was verified by the server's OWN Mojang session
-   * authentication during login (captured by the login mixin). AuthCore performs no Mojang
-   * API calls for premium detection - this marker is the single source of truth, and it is
-   * only ever set on online-mode servers where vanilla authenticated the profile.
-   */
-  /**
-   * Premium-verification markers: profile uuid -> the network Connection the verification belongs
-   * to. A marker is CONNECTION-BOUND: on an offline server every client claiming a name gets the
-   * same offline uuid, so a uuid-only marker set by a genuine premium player's handshake could be
-   * consumed by a DIFFERENT (cracked) connection racing the same name to the join - a premium
-   * auto-login account takeover. {@link #UNBOUND} marks the vanilla online-mode path, where the
-   * join itself is already session-verified by the server.
-   */
-  private static final java.util.Map<java.util.UUID, java.lang.ref.WeakReference<Object>>
-      PREMIUM_VERIFIED = new java.util.concurrent.ConcurrentHashMap<>();
-
+  // The local UUID can differ from the Mojang UUID. Never trust a name-only match.
+  private record VerifiedProfile(java.lang.ref.WeakReference<Object> connection, java.util.UUID id) {}
+  private static final java.util.Map<java.util.UUID, VerifiedProfile> PREMIUM_VERIFIED =
+      new java.util.concurrent.ConcurrentHashMap<>();
   private static final Object UNBOUND = new Object();
 
-  /** Records that the server's own (online-mode) session authentication verified this profile. */
   public static void markPremiumVerified(java.util.UUID uuid) {
-    markPremiumVerifiedBound(uuid, UNBOUND);
+    markPremiumVerified(uuid, UNBOUND, uuid);
   }
 
-  /** Records a verification that belongs to exactly this network connection. */
   public static void markPremiumVerified(java.util.UUID uuid, Object connection) {
-    if (connection == null) return; // unbound offline verification: never trusted (fail safe)
-    markPremiumVerifiedBound(uuid, connection);
+    markPremiumVerified(uuid, connection, uuid);
   }
 
-  private static void markPremiumVerifiedBound(java.util.UUID uuid, Object binding) {
-    if (uuid == null) return;
-    // Bounded: the marker is consumed on login, but a flood of join handshakes must not
-    // accumulate markers for connections that never complete.
+  public static void markPremiumVerified(java.util.UUID uuid, Object connection, java.util.UUID verifiedId) {
+    if (uuid == null || connection == null || verifiedId == null) return;
     if (PREMIUM_VERIFIED.size() > 4096) PREMIUM_VERIFIED.clear();
-    PREMIUM_VERIFIED.put(uuid, new java.lang.ref.WeakReference<>(binding));
+    PREMIUM_VERIFIED.put(uuid, new VerifiedProfile(new java.lang.ref.WeakReference<>(connection), verifiedId));
   }
 
-  /** Legacy form: consumes an UNBOUND (vanilla online-mode) marker only. */
   public static boolean consumePremiumVerified(java.util.UUID uuid) {
     return consumePremiumVerified(uuid, null);
   }
 
-  /**
-   * Atomically CONSUMES the verification marker for this profile: true only when it was set for
-   * THIS connection (or by the vanilla online-mode path). Consuming makes it single-use, so a second
-   * client joining with the same name can never inherit it.
-   */
   public static boolean consumePremiumVerified(java.util.UUID uuid, Object connection) {
-    if (uuid == null) return false;
-    java.lang.ref.WeakReference<Object> ref = PREMIUM_VERIFIED.get(uuid);
-    if (ref == null) return false;
-    Object bound = ref.get();
-    if (bound == null || (bound == UNBOUND ? connection != null : bound != connection)) return false;
-    return PREMIUM_VERIFIED.remove(uuid, ref);
+    return consumeVerifiedProfile(uuid, connection) != null;
+  }
+
+  public static java.util.UUID consumeVerifiedProfile(java.util.UUID uuid, Object connection) {
+    if (uuid == null) return null;
+    VerifiedProfile proof = PREMIUM_VERIFIED.get(uuid);
+    if (proof == null || proof.connection().get() != (connection == null ? UNBOUND : connection)) return null;
+    return PREMIUM_VERIFIED.remove(uuid, proof) ? proof.id() : null;
   }
 
   /** Drops the per-join verification marker (called on player leave). */
@@ -163,7 +141,7 @@ public class AuthCoreServer {
   public static boolean isPremiumVerificationEnabled() {
     if (config == null) return false;
     if (isServerOnline()) return false;
-    if (!config.session.authentication.premiumAutoLogin) return false;
+    if (!config.session.verifiesPremium()) return false;
     if (config.session.proxySupport.enabled) return false;
     return true;
   }
@@ -194,8 +172,6 @@ public class AuthCoreServer {
 
     Registry.register();
 
-    // Load the per-server companion attestation key (generates on first boot, persists to disk)
-    in.potenfyr.authcore.security.AttestationKeyManager.ensureLoaded();
 
     // Start the optional web admin panel (no-op when disabled or no token configured)
     in.potenfyr.authcore.network.WebPanel.start();
@@ -289,10 +265,9 @@ public class AuthCoreServer {
         config != null ? config.passwordRules.passwordHashAlgorithm : "?");
     LOGGER.info(null, "    - 2FA (TOTP)              : {}",
         config != null && config.session.authentication.allowTOTPSupport ? "ENABLED" : "disabled");
-    LOGGER.info(null, "    - Sessions                : {}",
-        config != null && config.session.enableSessions ? "enabled" : "disabled");
-    LOGGER.info(null, "    - Session IP Lock         : {}",
-        config != null && config.session.sessionFromSameIPOnly ? "enabled" : "disabled");
+    LOGGER.info(null, "    - Verified Java players   : {}", config != null ? config.session.playerPolicy(true) : "?");
+    LOGGER.info(null, "    - Unverified Java players : {}", config != null ? config.session.offlinePlayers : "?");
+    LOGGER.info(null, "    - Mojang authentication   : {}", config != null ? config.session.routeNames() : "?");
     LOGGER.info(null, "    - Proxy/VPN Blocking      : {}",
         config != null && !config.session.authentication.allowProxyUsers ? "enabled" : "disabled");
     LOGGER.info(null, "    - Max Login Attempts      : {}",
@@ -332,11 +307,14 @@ public class AuthCoreServer {
             "password-hash-algorithm is 'md5' which is cryptographically broken! "
                 + "Strongly recommend switching to 'argon2' or 'bcrypt'.");
 
-      if (isServerDetected() && isServerOnline() && config.session.authentication.onlineModeHybrid
-          && config.session.authentication.allowOfflinePlayers && !config.session.proxySupport.enabled)
+      if (isServerDetected() && isServerOnline() && config.session.mixedLogin()
+          && config.session.allowsOfflinePlayers() && !config.session.proxySupport.enabled)
         LOGGER.warn(false, "Direct mixed login needs enforce-secure-profile=false in server.properties "
             + "for clients without a signed chat profile.");
 
+      if (config.session.passwordLess(false))
+        LOGGER.warn(false, "[Login] offline-players=password-less enables indefinite offline fingerprint login. "
+            + "Shared IPs and copied settings can allow impersonation. Use password on public servers.");
       if (config.debugMode)
         LOGGER.warn(false, "debug-mode is enabled - this increases console log spam!");
 

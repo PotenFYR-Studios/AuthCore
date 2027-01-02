@@ -209,7 +209,7 @@ public class Register {
         // or a second /register may have raced this one).
         final net.minecraft.server.MinecraftServer server =
             in.potenfyr.authcore.compat.Compat.getServer(player);
-        boolean checkName = AuthCoreServer.config.session.authentication.reservePremiumNames
+        boolean checkName = AuthCoreServer.config.session.reservePremiumNames()
             && !user.verifiedThisJoin && !McApiManager.isBedrockPlayer(uuid);
         if (server != null) {
           if (!user.passwordCheckInFlight.compareAndSet(false, true))
@@ -227,6 +227,7 @@ public class Register {
             AuthCoreServer.IO_EXECUTOR.execute(
                 () -> {
                   var status = checkName ? McApiManager.checkJavaName(username) : McApiManager.NameStatus.AVAILABLE;
+                  if (checkName) AuthCoreServer.LOGGER.login("{} | Minecraft profile check for registration only | {}", username, status);
                   String hash = null;
                   try {
                     if (status == McApiManager.NameStatus.AVAILABLE)
@@ -303,7 +304,6 @@ public class Register {
     }
     user.registerHashed(player, algorithm, hash);
     if (!user.isRegistered.get()) return;
-    user.passwordProvenOn = player.connection;
     AuthCoreServer.LOGGER.login("{} | registration completed", username);
     AuthCoreServer.LOGGER.toUser(
         1, player.connection, AuthCoreServer.messages.promptUserRegisteredSuccessfully);

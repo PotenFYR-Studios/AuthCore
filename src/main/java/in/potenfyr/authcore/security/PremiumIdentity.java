@@ -43,6 +43,31 @@ public final class PremiumIdentity {
 
   private PremiumIdentity() {}
 
+  public static final String SESSION_UNAVAILABLE =
+      "Minecraft session verification unavailable. Check service status, server DNS and outbound HTTPS "
+          + "to sessionserver.mojang.com. If another network works, check the public IP and routing. "
+          + "A block is possible, not confirmed. No premium access granted.";
+  private static long lastSessionWarning;
+
+  public static synchronized void warnSessionUnavailable(boolean minecraftControlled) {
+    long now = System.nanoTime();
+    if (lastSessionWarning != 0 && now - lastSessionWarning < 60_000_000_000L) return;
+    lastSessionWarning = now;
+    var policy = AuthCoreServer.config == null ? null : AuthCoreServer.config.session;
+    String route;
+    if (minecraftControlled || policy == null) {
+      route = "Minecraft ended verification. No password or profile fallback is possible on this connection.";
+    } else {
+      route = "Session verification routes unavailable. ";
+      route += !policy.allowsOfflinePlayers() ? "Offline access disabled."
+          : "Continuing unverified under offline-players=" + policy.offlinePlayers
+              + ". Protected accounts still require proof."
+              + (policy.reservePremiumNames() ? " Profile lookup applies to new registrations only." : "");
+    }
+    AuthCoreServer.LOGGER.warn(false, "[Login] {} {} Configured mojang-auth={}, offline-players={}", SESSION_UNAVAILABLE, route,
+        policy == null ? "unknown" : policy.routeNames(), policy == null ? "unknown" : policy.offlinePlayers);
+  }
+
   /** What the login tick has to do for one verified login. */
   public static final class Plan {
     public final Object hello;

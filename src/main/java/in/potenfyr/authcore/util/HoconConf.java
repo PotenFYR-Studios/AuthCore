@@ -264,6 +264,35 @@ public class HoconConf {
     return root;
   }
 
+  // Translate old switches before Configurate fills missing keys with defaults.
+  private static void migrateLoginPolicy(org.spongepowered.configurate.ConfigurationNode session)
+      throws ConfigurateException {
+    var auth = session.node("authentication");
+    // Never convert server to a mixed-access policy just to retain a reconnect preference.
+    boolean resume = session.node("enable-sessions").getBoolean(true);
+    // Indefinite account trust requires explicit opt-in, even if legacy sessions were on.
+    for (String key : java.util.List.of("online-players", "offline-players")) {
+      String value = session.node(key).getString();
+      if ("enable".equals(value))
+        session.node(key).set("password");
+    }
+    boolean localPasswords = session.node("online-players").virtual()
+        && !auth.node("premium-auto-login").getBoolean(true);
+    if (localPasswords) session.node("online-players").set("password");
+    if (session.node("mojang-auth").virtual()) {
+      String primary = localPasswords ? "none" : "session";
+      if (auth.node("reserve-premium-names").getBoolean(false))
+        session.node("mojang-auth").setList(String.class, java.util.List.of(primary, "profile"));
+      else if (localPasswords) session.node("mojang-auth").setList(String.class, java.util.List.of(primary));
+    }
+    if (session.node("offline-players").virtual()) {
+      if (!auth.node("allow-offline-players").getBoolean(true)) session.node("offline-players").set("disable");
+      else if (auth.node("online-mode-hybrid").getBoolean(false)) session.node("offline-players").set("password");
+    }
+    if (!resume && "server".equals(session.node("offline-players").getString("server")))
+      session.node("timeout-ms").set(0);
+  }
+
   /**
    * Loads the configuration from the split files. If a file does not exist, it is created with
    * the bundled defaults on the first save.
@@ -273,6 +302,7 @@ public class HoconConf {
       ObjectMapper<Config> mapper = ObjectMapper.factory().get(Config.class);
 
       var node = buildMergedNode();
+      migrateLoginPolicy(node.node("session"));
       AuthCoreServer.config = mapper.load(node);
 
       // Apply distributed Redis config overrides on top of the local settings
@@ -288,6 +318,13 @@ public class HoconConf {
       AuthCoreServer.config = new Config();
     } finally {
       in.potenfyr.authcore.security.SecurityConfiguration.enforce(AuthCoreServer.config);
+      var session = AuthCoreServer.config.session;
+      if (!session.validLoginPolicy())
+        AuthCoreServer.LOGGER.warn(false, "[Login] Invalid online-players, offline-players or mojang-auth in session.conf. Logins blocked.");
+      if (!session.playerPolicy(true).equals(session.onlinePlayers))
+        AuthCoreServer.LOGGER.warn(false, "[Login] mojang-auth starts with none. online-players=auth will require a password after Minecraft verification.");
+      if (session.mojangAuth.contains("none"))
+        AuthCoreServer.LOGGER.warn(false, "[Login] mojang-auth=[none] treats all direct offline-server logins as unverified. Minecraft online verification is unchanged.");
       // cache-max-users was read from the config but never applied: the cache always used the
       // built-in 20000 regardless of the setting (boot and /authcore reload).
       in.potenfyr.authcore.models.User.applyCacheLimit();
@@ -398,6 +435,7 @@ public class HoconConf {
         applied++;
       }
 
+      migrateLoginPolicy(node.node("session"));
       AuthCoreServer.config = mapper.load(node);
       redisOverridesActive = true;
 

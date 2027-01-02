@@ -1,11 +1,10 @@
 package in.potenfyr.authcore.mixin;
 
 
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 import in.potenfyr.authcore.AuthCoreServer;
+import in.potenfyr.authcore.security.PremiumIdentity;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundKeyPacket;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
@@ -62,26 +61,22 @@ abstract class ServerPremiumVerificationMixin {
     var config = AuthCoreServer.config;
     if (config != null && config.debugMode) {
       authCore$traceName = in.potenfyr.authcore.util.Sanitizer.logDetail(name);
-      var auth = config.session.authentication;
       authCore$helloNanos = System.nanoTime();
       authCore$loginStage = lookup ? "checking stored account" : verify ? "waiting for client session response" : "offline profile checks";
       AuthCoreServer.LOGGER.debug(false,
-          "[Login] {} | hello | online-mode={}, hybrid={}, premium-auto-login={}, allow-offline-players={}, proxy={}, UUID version={} | {}",
-          authCore$traceName, online, auth.onlineModeHybrid, auth.premiumAutoLogin,
-          auth.allowOfflinePlayers, config.session.proxySupport.enabled, claim == null ? "absent" : claim.version(),
+          "[Login] {} | hello | online-mode={}, online-players={}, offline-players={}, mojang-auth={}, hybrid={}, automatic verified sign-in={}, offline allowed={}, proxy={}, UUID version={} | {}",
+          authCore$traceName, online, config.session.playerPolicy(true), config.session.offlinePlayers, config.session.routeNames(), config.session.mixedLogin(), config.session.premiumAutoLogin(),
+          config.session.acceptsOffline(online), config.session.proxySupport.enabled, claim == null ? "absent" : claim.version(),
           authCore$loginStage);
       if (!online && verify && claim != null)
         AuthCoreServer.LOGGER.debug(false,
-            "[Login] {} | A version 4 UUID triggered premium verification. Offline launchers can also send random UUIDs. For password-only servers set premium-auto-login=false in session.conf.",
+            "[Login] {} | A version 4 UUID triggered premium verification. Offline launchers can also send random UUIDs. For password-only servers use online-mode=false and session.mojang-auth=[none] in session.conf.",
             authCore$traceName);
     }
   }
 
   @org.spongepowered.asm.mixin.Unique
-  private void authCore$traceDisconnect(net.minecraft.network.chat.Component reason) {
-    String stage = authCore$loginStage;
-    if (stage == null || AuthCoreServer.config == null || !AuthCoreServer.config.debugMode) return;
-    authCore$loginStage = null;
+  private String authCore$disconnectKey(net.minecraft.network.chat.Component reason) {
     /*? if >= 1.19 {*/
     String key = reason != null && reason.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents text
         ? text.getKey() : "";
@@ -89,18 +84,48 @@ abstract class ServerPremiumVerificationMixin {
     /*String key = reason instanceof net.minecraft.network.chat.TranslatableComponent text
         ? text.getKey() : "";
     *//*?}*/
+    return key;
+  }
+
+  @org.spongepowered.asm.mixin.injection.ModifyVariable(
+      method = "disconnect(Lnet/minecraft/network/chat/Component;)V", at = @At("HEAD"),
+      argsOnly = true, ordinal = 0, require = 0)
+  private net.minecraft.network.chat.Component authCore$loginDenial(net.minecraft.network.chat.Component reason) {
+    if (AuthCoreServer.config == null || AuthCoreServer.messages == null) return reason;
+    var messages = AuthCoreServer.messages.loginDenials;
+    String key = authCore$disconnectKey(reason);
+    String text;
+    if ("multiplayer.disconnect.authservers_down".equals(key)) {
+      text = messages.unavailable(AuthCoreServer.config.session, AuthCoreServer.isServerOnline());
+    } else if ("multiplayer.disconnect.unverified_username".equals(key)) {
+      text = authCore$profileMismatch ? messages.profileMismatch : messages.sessionRejected;
+    } else return reason;
+    authCore$traceDisconnect(reason);
+    return in.potenfyr.authcore.compat.Compat.text(text);
+  }
+
+  @org.spongepowered.asm.mixin.Unique private boolean authCore$profileMismatch;
+
+  @org.spongepowered.asm.mixin.Unique
+  private void authCore$traceDisconnect(net.minecraft.network.chat.Component reason) {
+    String stage = authCore$loginStage;
+    String key = authCore$disconnectKey(reason);
+    if ("multiplayer.disconnect.authservers_down".equals(key)) PremiumIdentity.warnSessionUnavailable(true);
+    if (stage == null || AuthCoreServer.config == null || !AuthCoreServer.config.debugMode) return;
+    authCore$loginStage = null;
     String hint = switch (key) {
       case "multiplayer.disconnect.unverified_username" ->
           "profile mismatch".equals(stage)
               ? "The verified name or UUID differed from the login claim. Check the launcher profile."
-              : "No matching session was confirmed. Sign back in through the launcher and retry.";
-      case "multiplayer.disconnect.authservers_down" ->
-          "Authentication service unavailable. Check server connectivity and service status.";
+              : "No matching session was confirmed. Sign back in through the launcher. If several players "
+                  + "are affected, check service status and server network access. This does not prove an IP block.";
+      case "multiplayer.disconnect.authservers_down" -> PremiumIdentity.SESSION_UNAVAILABLE;
       case "multiplayer.disconnect.not_whitelisted" ->
           "Minecraft denied access at the whitelist. Check the whitelist entry for this profile.";
       case "multiplayer.disconnect.slow_login" -> "Login timed out. Check latency and server load.";
       default -> "waiting for client session response".equals(stage)
-          ? "No session response received. Check the client log for Invalid session or a network error."
+          ? "No session response received. Check the client log for Invalid session or a network error. "
+              + "The server cannot tell whether the client's network blocked authentication."
           : "Check the adjacent Minecraft disconnect message and client log.";
     };
     AuthCoreServer.LOGGER.login("{} | +{} ms | disconnected | last stage: {} | {}", authCore$traceName,
@@ -129,8 +154,8 @@ abstract class ServerPremiumVerificationMixin {
     var config = AuthCoreServer.config;
     boolean verify;
     if (online) {
-      verify = config == null || !config.session.authentication.onlineModeHybrid
-          || !config.session.authentication.allowOfflinePlayers || config.session.proxySupport.enabled
+      verify = config == null || !config.session.mixedLogin()
+          || !config.session.allowsOfflinePlayers() || config.session.proxySupport.enabled
           || !in.potenfyr.authcore.compat.Compat.isOfflineUuid(hello.name(), hello.profileId());
     } else {
       // Some offline launchers send a nil or custom name-based UUID. Only v4 claims need proof.
@@ -158,6 +183,7 @@ abstract class ServerPremiumVerificationMixin {
       net.minecraft.util.crypto.SessionKeys keys, CallbackInfo ci) {
     ServerboundHelloPacket hello = authCore$challenge;
     if (hello != null && (!hello.profileId().equals(verified.id()) || !hello.name().equalsIgnoreCase(verified.name()))) {
+      authCore$profileMismatch = true;
       if (authCore$loginStage != null) authCore$loginStage = "profile mismatch";
       ((ServerLoginPacketListenerImpl) (Object) this).disconnect(
           net.minecraft.network.chat.Component.translatable("multiplayer.disconnect.unverified_username"));
@@ -181,7 +207,7 @@ abstract class ServerPremiumVerificationMixin {
     authCore$challenge = null;
     resolvedUserProfile = in.potenfyr.authcore.security.PremiumIdentity.verifiedJoinProfile(
         server, hello.name(), authCore$plan);
-    AuthCoreServer.markPremiumVerified(resolvedUserProfile.id(), connection);
+    AuthCoreServer.markPremiumVerified(resolvedUserProfile.id(), connection, profile.id());
     AuthCoreServer.LOGGER.login("{} | verified profile selected | using {} UUID", hello.name(),
         resolvedUserProfile.id().equals(profile.id()) ? "Mojang" : "offline");
     in.potenfyr.authcore.security.SecurityLog.log("PREMIUM_VERIFIED",
@@ -194,29 +220,17 @@ abstract class ServerPremiumVerificationMixin {
     authCore$traceStage("client acknowledged login, entering server configuration");
   }
   *//*?} else {*/
-  /** Handlers currently waiting for the client's key packet: handler â†’ original hello. */
-  private static final Map<Object, Object> PENDING = new ConcurrentHashMap<>();
-
-  /** Handlers whose premium verification already completed (success, failure or fallback).
-   *  The hello replay after a verification must NOT re-arm the encryption handshake -
-   *  otherwise a failed verification loops forever (handshake â†’ key â†’ replay â†’ handshake)
-   *  and the player can never finish logging in. */
-  private static final java.util.Set<Object> HANDLED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+  // Successful logins switch listeners before disconnect. Keep replay state on this listener.
+  @org.spongepowered.asm.mixin.Unique private volatile boolean authCore$handled;
+  @org.spongepowered.asm.mixin.Unique
+  private final java.util.concurrent.atomic.AtomicReference<ServerboundHelloPacket> authCore$pending =
+      new java.util.concurrent.atomic.AtomicReference<>();
 
   /** How long to wait for the client's key packet before falling back to offline. */
   private static final long HANDSHAKE_TIMEOUT_MS = 15_000L;
 
   /** How long a verified login may wait for its login tick before the plain replay takes over. */
   private static final long RESUME_TIMEOUT_MS = 3_000L;
-
-  /** Safety cap: the disconnect hook removes both entries, but a forged/aborted login must never
-   *  let the tracking maps grow without bound if that hook does not fire on some version. */
-  private static final int MAX_TRACKED_HANDSHAKES = 4096;
-
-  private static void boundTracking() {
-    if (HANDLED.size() > MAX_TRACKED_HANDSHAKES) HANDLED.clear();
-    if (PENDING.size() > MAX_TRACKED_HANDSHAKES) PENDING.clear();
-  }
 
   /**
    * When premium verification is wanted (offline server + premium auto-login) and the
@@ -232,7 +246,7 @@ abstract class ServerPremiumVerificationMixin {
       require = 0)
   private void authCore$verifyHello(ServerboundHelloPacket packet, CallbackInfo ci) {
     try {
-      if (HANDLED.contains(this)) return; // already verified (or fell back) - never re-verify
+      if (authCore$handled) return; // already verified (or fell back) - never re-verify
 
       String username = readHelloName(packet);
       UUID claimed = readHelloId(packet);
@@ -259,8 +273,7 @@ abstract class ServerPremiumVerificationMixin {
         return;
       }
 
-      PENDING.put(this, packet);
-      boundTracking();
+      authCore$pending.set(packet);
       ci.cancel();
 
       // Watchdog: if the client never answers the handshake, join as a normal offline player.
@@ -297,8 +310,7 @@ abstract class ServerPremiumVerificationMixin {
                   if (challenge) {
                     if (in.potenfyr.authcore.compat.Compat.loginStartHandshake(handler)) {
                       in.potenfyr.authcore.security.PremiumIdentity.challengeSent(username);
-                      PENDING.put(handler, packet);
-                      boundTracking();
+                      authCore$pending.set(packet);
                       in.potenfyr.authcore.util.TaskScheduler.getInstance()
                           .setTimeout(
                               () -> fallbackToOffline(handler, packet), HANDSHAKE_TIMEOUT_MS);
@@ -310,8 +322,7 @@ abstract class ServerPremiumVerificationMixin {
                   AuthCoreServer.LOGGER.debug(
                       false, "Online-mode verification setup failed - continuing as offline:", err);
                 }
-                HANDLED.add(handler);
-                boundTracking();
+                authCore$handled = true;
                 in.potenfyr.authcore.compat.Compat.loginReplayHello(handler, packet);
               });
         });
@@ -339,7 +350,7 @@ abstract class ServerPremiumVerificationMixin {
       require = 0)
   private void authCore$verifyKey(ServerboundKeyPacket packet, CallbackInfo ci) {
     authCore$traceStage("client response received, starting session verification");
-    Object hello = PENDING.remove(this);
+    Object hello = authCore$pending.getAndSet(null);
     if (hello == null) return; // not our handshake - vanilla flow (online server) proceeds
 
     ci.cancel();
@@ -359,8 +370,7 @@ abstract class ServerPremiumVerificationMixin {
 
       if (digest == null) {
         authCore$traceStage("invalid handshake response, continuing without premium proof");
-        HANDLED.add(handler);
-        boundTracking();
+        authCore$handled = true;
         in.potenfyr.authcore.compat.Compat.loginReplayHello(handler, helloPacket);
         return;
       }
@@ -368,6 +378,7 @@ abstract class ServerPremiumVerificationMixin {
       AuthCoreServer.IO_EXECUTOR.execute(
           () -> {
             in.potenfyr.authcore.security.PremiumIdentity.Plan plan = null;
+            boolean denied = false;
             try {
               Object server = loginServer(handler);
               if (server == null) return;
@@ -389,7 +400,7 @@ abstract class ServerPremiumVerificationMixin {
                 // Bound to THIS login's network connection: the offline uuid is shared by every
                 // client claiming the name, so only this connection may consume the marker.
                 AuthCoreServer.markPremiumVerified(
-                    offlineUuid, in.potenfyr.authcore.compat.Compat.networkConnection(handler));
+                    offlineUuid, in.potenfyr.authcore.compat.Compat.networkConnection(handler), profileId(verified));
                 AuthCoreServer.LOGGER.info(
                     true,
                     "{} online-mode session verified via the server's Mojang session service.",
@@ -412,6 +423,10 @@ abstract class ServerPremiumVerificationMixin {
                     "{} did not pass Mojang session verification - joining as offline player.",
                     username);
               }
+            } catch (com.mojang.authlib.exceptions.AuthenticationUnavailableException outage) {
+              denied = true;
+              String text = AuthCoreServer.messages.loginDenials.unavailable(AuthCoreServer.config.session, false);
+              ((ServerLoginPacketListenerImpl) handler).disconnect(in.potenfyr.authcore.compat.Compat.text(text));
             } catch (RuntimeException err) {
               plan = null;
               AuthCoreServer.LOGGER.debug(
@@ -429,16 +444,14 @@ abstract class ServerPremiumVerificationMixin {
                           if (!in.potenfyr.authcore.security.PremiumIdentity.cancelResume(
                               handler, queued)) return;
                           authCore$traceStage("profile selection timed out, resuming with offline UUID");
-                          HANDLED.add(handler);
-                          boundTracking();
+                          authCore$handled = true;
                           in.potenfyr.authcore.compat.Compat.loginReplayHello(handler, helloPacket);
                         },
                         RESUME_TIMEOUT_MS);
-              } else {
+              } else if (!denied) {
                 // Resume the vanilla offline join (same hello packet, state reset to HELLO).
                 // Mark handled FIRST so the replayed hello never re-arms the handshake.
-                HANDLED.add(handler);
-                boundTracking();
+                authCore$handled = true;
                 in.potenfyr.authcore.compat.Compat.loginReplayHello(handler, helloPacket);
               }
             }
@@ -446,8 +459,7 @@ abstract class ServerPremiumVerificationMixin {
     } catch (RuntimeException err) {
       AuthCoreServer.LOGGER.debug(
           false, "Online-mode verification failed - continuing as offline:", err);
-      HANDLED.add(this);
-      boundTracking();
+      authCore$handled = true;
       in.potenfyr.authcore.compat.Compat.loginReplayHello(this, hello);
     }
   }
@@ -469,8 +481,7 @@ abstract class ServerPremiumVerificationMixin {
 
   @org.spongepowered.asm.mixin.Unique
   private void authCore$clearLogin() {
-    PENDING.remove(this);
-    HANDLED.remove(this);
+    authCore$pending.set(null);
     in.potenfyr.authcore.security.PremiumIdentity.forget(this);
   }
 
@@ -486,18 +497,16 @@ abstract class ServerPremiumVerificationMixin {
         in.potenfyr.authcore.security.PremiumIdentity.takeResume(this);
     if (plan == null) return;
     // Mark handled FIRST so the replayed hello never re-arms the handshake.
-    HANDLED.add(this);
-    boundTracking();
+    authCore$handled = true;
     authCore$traceStage("resuming verified login on server tick");
     in.potenfyr.authcore.security.PremiumIdentity.resume(this, plan);
   }
 
   /** Watchdog: resume the vanilla offline join when the client never answered the handshake. */
-  private void fallbackToOffline(Object handler, Object helloPacket) {
-    if (PENDING.remove(handler) == null) return;
+  private void fallbackToOffline(Object handler, ServerboundHelloPacket helloPacket) {
+    if (!authCore$pending.compareAndSet(helloPacket, null)) return;
     authCore$traceStage("no session response after 15 seconds, resuming offline profile checks");
-    HANDLED.add(handler);
-    boundTracking();
+    authCore$handled = true;
     in.potenfyr.authcore.compat.Compat.loginReplayHello(handler, helloPacket);
   }
 

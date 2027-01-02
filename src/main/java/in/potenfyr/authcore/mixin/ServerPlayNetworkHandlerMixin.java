@@ -422,7 +422,7 @@ abstract class ServerPlayNetworkHandlerMixin {
     onClientInfo();
   }
 
-  /** Custom payloads: brand capture, rate/oversize caps, companion attestation messages. */
+  /** Custom payloads: brand capture, rate/oversize caps, lobby channel restrictions. */
   @Inject(
       method = "handleCustomPayload(Lnet/minecraft/network/protocol/common/ServerboundCustomPayloadPacket;)V",
       at = @At("HEAD"),
@@ -461,11 +461,6 @@ abstract class ServerPlayNetworkHandlerMixin {
     if ("minecraft:brand".equals(channel) && data != null)
       in.potenfyr.authcore.security.ClientGuard.recordBrand(player, data);
 
-    if (AuthCoreServer.config != null
-        && AuthCoreServer.config.session.interop.enabled
-        && channel.equals(AuthCoreServer.config.session.interop.channel)
-        && data != null)
-      in.potenfyr.authcore.network.AuthInterop.handleCompanion(player, data);
   }
 
   /** Command-tab-completion probing in the lobby is a reconnaissance signal. */
@@ -537,7 +532,11 @@ abstract class ServerPlayNetworkHandlerMixin {
     /*? if < 1.17 {*/
     /*return packet.getName().toString();
     *//*?} else if < 1.20.2 {*/
-    /*return packet.getIdentifier().toString();
+    /*try {
+      return packet.getIdentifier().toString();
+    } catch (NoSuchMethodError legacy) {
+      return in.potenfyr.authcore.compat.Compat.legacyField(packet, "field_12830").toString();
+    }
     *//*?} else if < 1.20.5 {*/
     /*return packet.payload().id().toString();
     *//*?} else {*/

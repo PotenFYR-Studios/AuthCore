@@ -258,19 +258,20 @@ public class ServerEvents {
     boolean brandNew = false;
 
     // Consume THIS connection's server-side verification marker exactly once (see
-    // AuthCoreServer.consumePremiumVerified): the marker is set by the login handshake
+    // AuthCoreServer.consumeVerifiedProfile): the marker is set by the login handshake
     // mixin for this join alone and must never leak to a second connection with the
     // same name/uuid.
-    final boolean premiumVerifiedThisJoin =
-        AuthCoreServer.consumePremiumVerified(
+    final java.util.UUID verifiedProfile =
+        AuthCoreServer.consumeVerifiedProfile(
             uuid, in.potenfyr.authcore.compat.Compat.networkConnection(connection));
 
-    var auth = AuthCoreServer.config.session.authentication;
+    var session = AuthCoreServer.config.session;
+    var auth = session.authentication;
     boolean bedrock = in.potenfyr.authcore.network.McApiManager.isBedrockPlayer(uuid);
     boolean verifiedPremium = !bedrock && !AuthCoreServer.config.session.proxySupport.enabled
         && AuthCoreServer.isServerDetected()
         && (onlineServer ? !in.potenfyr.authcore.compat.Compat.isOfflineUuid(username, uuid)
-                         : premiumVerifiedThisJoin);
+                         : verifiedProfile != null);
     AuthCoreServer.LOGGER.login("{} | identity | verified Java session={}, Bedrock={}, proxy support={}",
         username, verifiedPremium, bedrock, AuthCoreServer.config.session.proxySupport.enabled);
     if ((bedrock && !auth.allowBedrockPlayers)
@@ -280,12 +281,15 @@ public class ServerEvents {
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserBedrockPlayersNotAllowed);
       return;
     }
-    if (!verifiedPremium && (!auth.allowOfflinePlayers
-        || (onlineServer && !bedrock && (!auth.onlineModeHybrid || AuthCoreServer.config.session.proxySupport.enabled)))) {
-      AuthCoreServer.LOGGER.debug(false,
-          "[Login] {} | account policy denied an unverified login | check allow-offline-players, online-mode-hybrid and proxy settings",
-          username);
+    if (bedrock && !session.allowsOfflinePlayers()) {
       AuthCoreServer.LOGGER.toKick(false, connection, AuthCoreServer.messages.promptUserOfflinePlayersNotAllowed);
+      return;
+    }
+    String denial = bedrock ? null : AuthCoreServer.messages.loginDenials.denied(session, onlineServer, verifiedPremium);
+    if (denial != null) {
+      AuthCoreServer.LOGGER.login("{} | denied | online-mode={}, verified={}, online-players={}, offline-players={}",
+          username, onlineServer, verifiedPremium, session.onlinePlayers, session.offlinePlayers);
+      connection.disconnect(in.potenfyr.authcore.compat.Compat.text(denial));
       return;
     }
 
@@ -382,11 +386,6 @@ public class ServerEvents {
     // Final snapshot for lambdas (user may be reassigned above).
     final User joinUser = user;
 
-    // Companion session-claim verification (delayed a few seconds so the client's
-    // HELLO / SESSION_TOKEN_ECHO payloads have time to arrive).
-    in.potenfyr.authcore.util.TaskScheduler.getInstance()
-        .setTimeout(() -> in.potenfyr.authcore.security.ClientGuard.verifySessionClaim(player), 5000L);
-
     // Per-IP join rate limit (bot flood protection)
     if (AuthCoreServer.config.session.rateLimit.enabled
         && !McApiManager.isPrivateAddress(player.getIpAddress())
@@ -411,8 +410,7 @@ public class ServerEvents {
     }
 
     // Remote (Redis) duplicate session check for server networks.
-    // With SSO enabled the remote session is TRUSTED instead of blocked - the player
-    // already authenticated on another server of the network.
+    // SSO permits a transfer attempt. Resume still requires an independently verified binding.
     if (user.isRegistered.get()
         && !AuthCoreServer.config.session.sso.enabled
         && in.potenfyr.authcore.network.RedisManager.hasRemoteSession(uuid)) {
@@ -455,6 +453,10 @@ public class ServerEvents {
     // Establish connection
     user.connect(connection);
     user.verifiedThisJoin = verifiedPremium;
+    boolean trustedBedrock = bedrock && auth.floodgateAutoLogin
+        && in.potenfyr.authcore.network.McApiManager.trustedFloodgate(uuid, username);
+    user.verifiedAccountId = verifiedPremium ? (onlineServer ? uuid : verifiedProfile)
+        : trustedBedrock ? uuid : null;
 
     // Limbo crash recovery FIRST: a leftover snapshot means the previous limbo session ended
     // without a clean unlock (server crash / kill). It must be restored and deleted before ANY
@@ -537,45 +539,11 @@ public class ServerEvents {
       }
     }
 
-    // NOTE: the same-IP restriction is enforced ONLY on the session-resume fast-path below
-    // (sameIpOk). It must NOT abort the join here: the stored IP is refreshed by
-    // User.login() after a SUCCESSFUL authentication, so kicking a different-IP join before
-    // /login can run permanently locked out every player whose ISP rotated their IP - the
-    // player never reached login() and therefore could never update the address. A mismatch
-    // simply suppresses the silent session resume and forces a normal /login, which is
-    // equally safe against session hijacking (the companion token alone cannot resume a
-    // session from another IP).
-
-    if (bedrock && auth.floodgateAutoLogin && !user.isRegistered.get()
+    if (trustedBedrock && !"password".equals(session.offlinePlayers) && !session.passwordLess(false)
+        && !user.isRegistered.get()
         && !user.isPremium && !user.premiumDowngradePending
-        && (user.authSecret == null || user.authSecret.isBlank())
-        && in.potenfyr.authcore.network.McApiManager.trustedFloodgate(uuid, username)) {
+        && (user.authSecret == null || user.authSecret.isBlank())) {
       AuthCoreServer.LOGGER.login("{} | trusted Floodgate session, signing in", username);
-      user.login(player);
-      return;
-    }
-
-    // Resume active session. The same-IP requirement is enforced ONLY when
-    // sessionFromSameIPOnly is enabled: on hybrid/proxy networks (hub -> game switches)
-    // the forwarded IP can legitimately differ between servers, so an unconditional IP
-    // check would silently drop the session on every hub transfer.
-    boolean sameIpOk =
-        !AuthCoreServer.config.session.sessionFromSameIPOnly
-            || (org.apache.commons.lang3.StringUtils.isNotBlank(user.ipAddress)
-                && user.ipAddress.equals(player.getIpAddress()));
-
-    AuthCoreServer.LOGGER.login("{} | session resume checks | active={}, UUID matches={}, address policy={}, registered={}",
-        username, user.isActiveSession.get(), user.uuid.equals(uuid),
-        !user.isActiveSession.get() ? "not applicable" : sameIpOk ? "passed" : "failed", user.isRegistered.get());
-
-    if ((verifiedPremium || (user.isRegistered.get() && !user.isPremium && !user.premiumDowngradePending))
-        && user.uuid.equals(uuid) && sameIpOk && user.isActiveSession.get()) {
-
-      AuthCoreServer.LOGGER.login("{} | resuming an active session", username);
-
-      AuthCoreServer.LOGGER.toUser(
-          true, connection, AuthCoreServer.messages.promptUserSessionResumed);
-
       user.login(player);
       return;
     }
@@ -586,7 +554,7 @@ public class ServerEvents {
       user.isPremium = true;
     }
     boolean autoLogin =
-        AuthCoreServer.config.session.authentication.premiumAutoLogin
+        session.premiumAutoLogin()
             && verifiedPremium
             && (brandNew || user.isPremium || !user.isRegistered.get());
 
@@ -610,6 +578,9 @@ public class ServerEvents {
       user.login(player);
       return;
     }
+
+    if (verifiedPremium && "password".equals(session.playerPolicy(true)))
+      AuthCoreServer.LOGGER.login("{} | verified Java session, password authentication required", username);
 
     // Only a successful password login may persist a downgrade.
     if (user.isPremium && !verifiedPremium) {
@@ -749,6 +720,10 @@ public class ServerEvents {
       return;
     }
 
+    if (user.tryResume(player, bedrock)) return;
+    if (session.passwordLess(verifiedPremium) && user.verifiedAccountId != null)
+      AuthCoreServer.LOGGER.login("{} | no eligible linked login. Password required", username);
+
     // Lobby full
     if (AuthCoreServer.config.lobby.maxLobbyUsers > 0
         && AuthCoreServer.config.lobby.maxLobbyUsers <= Lobby.users.size()) {
@@ -885,7 +860,9 @@ public class ServerEvents {
     // NEW session's state - including the per-player caches below, which are keyed by UUID and
     // would otherwise delete the new session's ClientGuard profile, map image, captcha state and
     // premium marker.
-    boolean staleTeardown = user != null && user.connection != null && user.connection != connection;
+    // Retire the old socket even if another connection already owns this UUID.
+    in.potenfyr.authcore.security.ClientGuard.onLeave(connection);
+    boolean staleTeardown = user != null && user.connection != connection;
 
     if (!staleTeardown) {
       // Give back / remove any map image the player still holds BEFORE the player data is saved,
@@ -894,9 +871,6 @@ public class ServerEvents {
 
       // Drop any pending action captcha (the single human verification).
       in.potenfyr.authcore.security.ActionCaptcha.onLeave(player);
-
-      // ClientGuard: drop the per-player profile.
-      in.potenfyr.authcore.security.ClientGuard.onLeave(player);
 
       // Optional integrations: drop per-player caches.
       in.potenfyr.authcore.integration.ModIntegrations.onLeave(player.getUUID());
@@ -1000,6 +974,7 @@ public class ServerEvents {
       }
 
       user.update("Player Leave Cache");
+      if (user.connection == connection) user.connection = null;
     }
     } finally {
       LEFT_CONNECTIONS.remove(connection);
@@ -1027,7 +1002,7 @@ public class ServerEvents {
     // Action captcha progress measurement (per-tick physical task verification).
     in.potenfyr.authcore.security.ActionCaptcha.tickAll();
 
-    // ClientGuard: ghost/settings watchdogs, re-challenges and the risk decision matrix.
+    // ClientGuard: ghost/settings watchdogs and the risk decision matrix.
     in.potenfyr.authcore.security.ClientGuard.tick(server);
 
     // Packet sequence validation: prune stale entries (connections that disconnected without
@@ -1053,9 +1028,12 @@ public class ServerEvents {
       boolean blind = AuthCoreServer.config.lobby.applyBlindnessEffect;
       boolean noMove = !AuthCoreServer.config.lobby.allowMovement;
 
+      long fingerprintNow = System.currentTimeMillis();
       for (Lobby lobby : new java.util.ArrayList<>(Lobby.users.values())) {
         User u = lobby.user;
         if (u == null || !u.isActive || u.player.get() == null) continue;
+        u.checkPendingFingerprint(fingerprintNow);
+        if (!u.isInLobby.get()) continue;
         ServerPlayer p = u.player.get();
 
         // Dead-on-join players who respawned inside the limbo (fallback for the packet hook):
@@ -1091,7 +1069,10 @@ public class ServerEvents {
             lobby.handleTeleport();
         }
 
-        if (invisible && !p.isInvisible())
+        /*? if >= 1.20.5 && < 26.1 && !forge {*/
+        Lobby.ensureLimboEffects(p, invisible, blind);
+        /*?} else {*/
+        /*if (invisible && !p.isInvisible())
           Lobby.applyLimboEffect(
               p,
               new net.minecraft.world.effect.MobEffectInstance(
@@ -1110,6 +1091,7 @@ public class ServerEvents {
                   1,
                   false,
                   false));
+        *//*?}*/
       }
     }
   }

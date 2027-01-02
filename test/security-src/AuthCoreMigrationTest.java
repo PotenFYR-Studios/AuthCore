@@ -4,6 +4,7 @@ import in.potenfyr.authcore.AuthCoreServer;
 import in.potenfyr.authcore.util.HoconConf;
 import in.potenfyr.authcore.util.PlayerEntryImporter;
 import in.potenfyr.authcore.util.Database;
+import in.potenfyr.authcore.security.VerifiedLogin;
 import in.potenfyr.authcore.models.User;
 import in.potenfyr.authcore.security.Encrypter;
 import in.potenfyr.authcore.security.Backups;
@@ -26,6 +27,10 @@ public class AuthCoreMigrationTest {
       if (resource == null)
         resource = Path.of(System.getProperty("authcore.test.repo"), "src/main/resources", path).toUri().toURL();
       var locale = org.spongepowered.configurate.hocon.HoconConfigurationLoader.builder().url(resource).build().load();
+      for (String key : new String[] {"invalid-policy", "no-route", "verified-disabled", "online-only",
+          "offline-disabled", "outage-online-only", "outage-offline-disabled", "outage-reconnect",
+          "session-rejected", "profile-mismatch"})
+        check(lang + " " + key, !locale.node("login-denials", key).getString("").isBlank());
       for (String key : new String[] {"invitation-required", "invitation-issued", "mode-proof",
           "user-registration-limit", "user-name-lookup-unavailable"})
         check(lang + " " + key, !locale.node("prompt-" + key, "message", "text").getString("").isBlank());
@@ -55,6 +60,8 @@ public class AuthCoreMigrationTest {
     }
     Path dir = AuthCoreServer.configPath;
     Files.createDirectories(dir);
+
+    testLoginMigration(dir);
 
     // --- Boot 1: old config version + old-style messages ---------------------
     Files.writeString(dir.resolve("settings.conf"), "version = \"1.0.0\"\n");
@@ -240,6 +247,7 @@ public class AuthCoreMigrationTest {
       Database.connection = db;
       Database.load();
       check("staging schema initialized", !Database.migrationBlocked);
+      testVerifiedLogin();
       sql.execute("CREATE TRIGGER interrupt BEFORE INSERT ON USERS WHEN NEW.username='Bob' BEGIN SELECT RAISE(ABORT,'test'); END");
       try {
         importer.apply(db);
@@ -316,7 +324,8 @@ public class AuthCoreMigrationTest {
     String algorithm = account.passwordEncryption;
     int keep = AuthCoreServer.config.passwordRules.historySize;
     AuthCoreServer.config.passwordRules.historySize = 2;
-    String token = account.issueSessionToken();
+    String proof = VerifiedLogin.proof(account.uuid, account.username, UUID.randomUUID(), "192.0.2.3", original);
+    check("linked before reset", proof != null && VerifiedLogin.replace(account.uuid, proof));
     account.lastAuthenticatedMs = System.currentTimeMillis();
     account.mfaVerified = true;
     account.verifiedThisJoin = true;
@@ -328,7 +337,7 @@ public class AuthCoreMigrationTest {
       sql.execute("CREATE TRIGGER failCredentials BEFORE INSERT ON USERS BEGIN SELECT RAISE(ABORT,'test'); END");
       check("failed password write keeps session and credential",
           !account.replacePassword(original, algorithm, "replacement", true)
-              && original.equals(account.password) && account.verifySessionToken(token));
+              && original.equals(account.password) && VerifiedLogin.matches(account.uuid, proof));
       try (var history = sql.executeQuery("SELECT count(*) FROM PASSWORD_HISTORY")) {
         check("history rolls back with failed password write", history.next() && history.getInt(1) == 0);
       }
@@ -338,8 +347,8 @@ public class AuthCoreMigrationTest {
       sql.execute("DROP TRIGGER failCredentials");
       String replacement = Encrypter.hash("pbkdf2", "Synthetic-test-245!");
       check("reset committed", account.replacePassword(original, "pbkdf2", replacement, true));
-      check("admin reset revokes proofs and resume", !account.verifySessionToken(token)
-          && account.sessionTokenIssuedMs == 0 && account.lastAuthenticatedMs == 0
+      check("admin reset revokes proofs and resume", !VerifiedLogin.matches(account.uuid, proof)
+          && account.lastAuthenticatedMs == 0
           && !account.mfaVerified && !account.verifiedThisJoin && account.passwordProvenOn == null);
       check("delayed result cannot overwrite reset", !account.replacePassword(original, algorithm, original, false));
       try (var rows = sql.executeQuery("SELECT u.password, h.passwordHash FROM USERS u JOIN PASSWORD_HISTORY h ON u.uuid=h.uuid")) {
@@ -369,6 +378,93 @@ public class AuthCoreMigrationTest {
     } finally {
       AuthCoreServer.config.passwordRules.historySize = keep;
     }
+  }
+
+  static void testLoginMigration(Path dir) throws Exception {
+    Path file = dir.resolve("session.conf");
+    Files.writeString(file, """
+        session {
+          enable-sessions=false
+          session-from-same-ip-only=false
+          client-guard.require-token-for-resume=true
+          client-guard.re-challenge-interval-sec=30
+          sso.trust-vanilla=true
+          authentication {
+            premium-auto-login=false
+            allow-offline-players=true
+            online-mode-hybrid=true
+            reserve-premium-names=true
+          }
+        }
+        """);
+    HoconConf.loadConfig();
+    var session = AuthCoreServer.config.session;
+    check("legacy mixed requires passwords without linking an identity",
+        session.mixedLogin() && "password".equals(session.onlinePlayers)
+        && "password".equals(session.offlinePlayers) && !session.verifiesPremium() && session.reservePremiumNames());
+    HoconConf.saveConfig();
+    String saved = Files.readString(file);
+    check("client challenge and legacy SSO settings removed", !saved.contains("require-token-for-resume")
+        && !saved.contains("re-challenge-interval-sec") && !saved.contains("trust-vanilla"));
+    check("retired keys removed", !saved.contains("enable-sessions") && !saved.contains("session-from-same-ip-only")
+        && !saved.contains("online-mode-hybrid") && !saved.contains("premium-auto-login")
+        && !saved.contains("reserve-premium-names") && !saved.contains("allow-offline-players"));
+    HoconConf.loadConfig();
+    check("migration survives restart", AuthCoreServer.config.session.mixedLogin()
+        && AuthCoreServer.config.session.mojangAuth.equals(java.util.List.of("none", "profile")));
+    Files.writeString(file, "session { online-players=enable, offline-players=enable }");
+    HoconConf.loadConfig();
+    check("old enable never opts into indefinite trust", "password".equals(AuthCoreServer.config.session.onlinePlayers)
+        && "password".equals(AuthCoreServer.config.session.offlinePlayers));
+    Files.writeString(file, "session { enable-sessions=false, authentication.allow-offline-players=true }");
+    HoconConf.loadConfig();
+    check("legacy local only stays strict online", !AuthCoreServer.config.session.mixedLogin()
+        && AuthCoreServer.config.session.reconnectWindowMs(false) == 0);
+    Files.writeString(file, "session { authentication { online-mode-hybrid=true, allow-offline-players=false } }");
+    HoconConf.loadConfig();
+    check("disabled access wins over old hybrid flag", !AuthCoreServer.config.session.allowsOfflinePlayers());
+    Files.writeString(file, "session { online-players=auth, offline-players=disable, mojang-auth=[none] }");
+    HoconConf.loadConfig();
+    check("auth without session becomes password without enabling offline access",
+        "password".equals(AuthCoreServer.config.session.playerPolicy(true))
+        && !AuthCoreServer.config.session.allowsOfflinePlayers());
+    Files.writeString(file, "session { enable-sessions=false, offline-players=password-less, timeout-ms=0 }");
+    HoconConf.loadConfig();
+    check("explicit linked sign-in independent of reconnect settings",
+        AuthCoreServer.config.session.passwordLess(false) && AuthCoreServer.config.session.reconnectWindowMs(false) == 0);
+    Files.writeString(file, "session {}");
+    HoconConf.loadConfig();
+  }
+
+  static void testVerifiedLogin() throws Exception {
+    UUID id = UUID.randomUUID();
+    UUID verified = UUID.randomUUID();
+    String proof = VerifiedLogin.proof(id, "Alice", verified, "192.0.2.1", "hash");
+    check("link verified account", proof != null && VerifiedLogin.replace(id, proof));
+    for (String mismatch : new String[] {
+        VerifiedLogin.proof(id, "Alice", null, "192.0.2.1", "hash"),
+        VerifiedLogin.proof(id, "Alice", UUID.randomUUID(), "192.0.2.1", "hash"),
+        VerifiedLogin.proof(id, "Alice", verified, "192.0.2.2", "hash"),
+        VerifiedLogin.proof(id, "Bob", verified, "192.0.2.1", "hash"),
+        VerifiedLogin.proof(id, "Alice", verified, "192.0.2.1", "new")})
+      check("missing or changed identity, address or credential rejected", !VerifiedLogin.matches(id, mismatch));
+    String offline = VerifiedLogin.offlineProof(id, "Alice", "192.0.2.1", "hash", "vanilla", "abcd");
+    check("offline cannot use verified link", offline != null && !VerifiedLogin.matches(id, offline));
+    check("persistent link", VerifiedLogin.matches(id, proof) && VerifiedLogin.matches(id, proof));
+    check("offline enrollment replaces verified link", VerifiedLogin.replace(id, offline)
+        && !VerifiedLogin.matches(id, proof) && VerifiedLogin.matches(id, offline));
+    for (String mismatch : new String[] {
+        VerifiedLogin.offlineProof(id, "Alice", "192.0.2.1", "hash", null, "abcd"),
+        VerifiedLogin.offlineProof(id, "Alice", "192.0.2.1", "hash", "vanilla", ""),
+        VerifiedLogin.offlineProof(id, "Alice", "192.0.2.1", "hash", "a".repeat(65), "abcd"),
+        VerifiedLogin.offlineProof(id, "Alice", "192.0.2.1", "hash", "fabric", "abcd"),
+        VerifiedLogin.offlineProof(id, "Alice", "192.0.2.1", "hash", "vanilla", "abce"),
+        VerifiedLogin.offlineProof(id, "Alice", "192.0.2.2", "hash", "vanilla", "abcd"),
+        VerifiedLogin.offlineProof(id, "alice", "192.0.2.1", "hash", "vanilla", "abcd"),
+        VerifiedLogin.offlineProof(id, "Alice", "192.0.2.1", "new", "vanilla", "abcd"),
+        VerifiedLogin.offlineProof(UUID.randomUUID(), "Alice", "192.0.2.1", "hash", "vanilla", "abcd")})
+      check("offline match requires all enrolled values", !VerifiedLogin.matches(id, mismatch));
+    check("revocation", VerifiedLogin.replace(id, null) && !VerifiedLogin.matches(id, offline));
   }
 
   private static int failed = 0;

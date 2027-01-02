@@ -110,16 +110,134 @@ These changes apply to builds from this checkout. Published 1.0.3 jars can have 
 
 ## Login modes and account migration
 
-Set `online-mode` in `server.properties`. The authentication settings below belong under `session.authentication` in `config/authcore/session.conf`. Restart after changing the login policy.
+Minecraft reads `online-mode` from `server.properties`. For direct Java connections, put these three keys inside the existing `session` block of `config/authcore/session.conf` and restart.
 
-| Direct server | `online-mode` | Settings |
+```hocon
+online-players = password
+offline-players = password
+mojang-auth = [session, retry]
+```
+
+This example verifies premium sessions, then asks both groups to register or log in on every join.
+
+### Choosing who can join
+
+The two player settings apply to the **current connection**. A paid account using an offline launcher can arrive unverified. Disabling verified logins cannot identify every person who owns a paid account.
+
+| Value | `online-players` (verified Java session) | `offline-players` (no verified Java session) |
 |---|---|---|
-| Verified Java only | `true` | `online-mode-hybrid=false` |
-| Password accounts | `false` | `allow-offline-players=true`, `premium-auto-login=false` |
-| Password and verified Java accounts | `false` | `allow-offline-players=true`, `premium-auto-login=true` |
-| Online server with mixed access | `true` | `online-mode-hybrid=true`, `allow-offline-players=true`, `premium-auto-login=true`. Requires a compatible login hook and `enforce-secure-profile=false` in `server.properties`. |
+| `auth` | **Default.** Automatically sign in eligible players after Minecraft verifies this connection. Existing local accounts keep their ownership checks. | Invalid. Unverified connections cannot claim premium sign-in. |
+| `password-less` | Link a verified Minecraft profile after password login. Require a matching IP and fresh verification on return. | **High risk, opt-in.** Remember direct offline Java players by IP, brand and client settings after password login. Trusted Floodgate uses verified links. |
+| `password` | Verify the session first, then require registration or a password on every join. Keeps the verified account’s premium status. | Require registration or a password on every join, even from the same IP. |
+| `disable` | Reject verified Java players. With `[session]`, AuthCore still checks premium claims on offline servers. | Reject unverified players. Use this for verified-only servers. |
+| `server` | Only valid for `offline-players`. | **Default.** Follow `server.properties`. Accept password accounts on offline servers and require verification on online servers. |
+
+**Server-side password-less sign-in**
+
+No client installation is needed. Choose `auth` for automatic Minecraft sign-in on eligible accounts. Choose `password-less` to require a successful local password login first. Registration also qualifies when automatic login after registration is enabled. AuthCore saves a link to the verified account in the database. For verified accounts, each return requires fresh verification of the same Minecraft profile, the same local UUID, exact name, IP and unchanged password hash. The link survives restarts and has no time limit. A changed IP requires a new password login to replace the link. Accounts with TOTP or email OTP still go through the login challenge.
+
+An offline-mode server can verify Minecraft profiles with `mojang-auth=[session]`. Trusted Floodgate accounts use their verified identity when Floodgate auto-login is enabled. Vanilla [Minecraft cookies](https://www.minecraft.net/en-us/article/minecraft-java-edition-1-20-5) are discarded on disconnect.
+
+#### Offline fingerprint login (private servers only)
+
+**Anyone on the same public IP who reproduces another player's name and client details could access their account and inventory.** These values are client-controlled. Two people behind the same router or VPN can also share them by accident. A fingerprint cannot identify a physical device or prove ownership. Use `offline-players=password` for public mixed servers or `disable` for verified-only access. The default `server` never enables fingerprint login.
+
+To accept this risk, explicitly set `offline-players=password-less`. On an online server this also opens mixed access on supported versions. Existing offline accounts must first sign in with their password. Registration counts when it logs the player in. AuthCore stores one digest per account covering the exact name, offline UUID, password hash, IP, client brand and serialized settings, including language, view distance and skin preferences. It requires all of them on return, even after a restart or a year. A client update, changed settings or IP may require a fresh password. Signing in again replaces the saved match.
+
+AuthCore waits up to five seconds in the restricted lobby for missing client data. You can enter the password immediately. Missing data, an operator account, proxy support, an active second factor or elevated risk prevent fingerprint login. Permission plugins may grant privileges outside the vanilla operator list. Keep privileged accounts off this mode. Fingerprint matches never grant premium status, Redis SSO or fresh password proof for sensitive actions. Log out and log back in with a password to perform those actions.
+
+During a Mojang outage an unverified login still follows the configured admission policy. A verified account link cannot be used as an offline fingerprint. With `[none]` an offline server cannot verify Java ownership, so consider the same shared-IP risks.
+
+`password` prompts every join. Under `offline-players=server`, a short reconnect requires a fresh trusted identity and a matching cached password login and IP. `timeout-ms` defaults to one hour. Zero disables short reconnects. Restarting clears that cache. Neither affects persistent links. Logout, password changes and `/authcore destroy-session <player>` clear links. Protect database backups because restoring a backup can restore a link.
+
+**Examples for direct Java servers**
+
+| Goal | `online-players` | `offline-players` | `mojang-auth` |
+|---|---|---|---|
+| Verified players only, automatic sign-in | `auth` | `disable` | `[session]` |
+| Verified players only, plus a local password | `password` | `disable` | `[session]` |
+| Automatic verified sign-in and local passwords for others | `auth` | `password` | `[session, retry]` |
+| Password every join for both groups, with name protection | `password` | `password` | `[session, retry, profile]` |
+| Remember verified players only, require offline passwords | `password-less` | `password` | `[session]` |
+| Reject verified sessions, accept local password logins | `disable` | `password` | `[session]` |
+| Local passwords without a Mojang lookup (`online-mode=false` only) | `disable` | `password` | `[none]` |
+
+Setting both player options to `disable` blocks all direct Java logins. On an offline server, combining `[none]` with `offline-players=disable` also leaves no direct login route.
+
+On an **online server**, setting `offline-players` to `password` or `password-less` explicitly opens mixed access. This requires `enforce-secure-profile=false` and a compatible hook. Only the standard offline UUID for the name takes that route. For verified players only, set `offline-players=disable`.
+
+### Choosing how to check premium claims with `mojang-auth`
+
+| List in `session.conf` | Benefit | Limitation |
+|---|---|---|
+| `[session]` | Checks ownership with Mojang’s `hasJoined` for premium claims, even if verified players are disabled. | Needs a working session service and a signed-in client. |
+| `[session, retry]` | Retries the same unavailable session check once. | Adds latency. It cannot fix a persistent IP block or a rejected session. |
+| `[session, "http://127.0.0.1:3128"]` | Try the official check through a trusted HTTP CONNECT proxy when the first route is unavailable. | Requires a configured proxy with a working outbound network and HTTPS tunnelling. |
+| `[session, "socks://127.0.0.1:1080"]` | Try the official check through a trusted SOCKS proxy. | Requires a working SOCKS service and may still depend on local DNS. |
+| `[session, profile]` or `[session, retry, profile]` | Adds a Minecraft Services name check before unverified Java registration. Protects paid names even when the session service is down. | Sends the submitted name to Minecraft Services. A reserved name or failed lookup blocks new registration. |
+| `[none]` or `[none, profile]` | Offline servers can use local passwords, optionally protecting new registrations. | No premium identification on offline servers. Without `profile`, unclaimed names can be registered locally. |
+
+**Combining routes** — Use one entry per route, starting with `session`. The ports below are examples for proxies you operate. No proxy is enabled by default.
+
+```hocon
+mojang-auth = [session, "http://127.0.0.1:3128", "socks://127.0.0.1:1080", retry, profile]
+```
+
+After an unavailable service response, AuthCore tries the listed routes in order. `retry` repeats the original route once. A rejected session stops verification. `profile` must come last and only protects registration. The proxy entries require a host and port without credentials, paths or query parameters. Use trusted infrastructure. Proxies can observe connection metadata. Each additional attempt adds latency and Minecraft can time out first. Both routes use the server’s authlib session API and preserve TLS, the original session proof and the client address supplied by Minecraft. They cannot solve a service-wide outage.
+
+A public profile proves a name exists. It cannot identify the person connecting. **Only a verified session can grant premium access.** Eligible returning players can still use an existing local password if the offline policy and stored UUID allow it. Passwordless premium accounts cannot use this fallback.
+
+On online servers and 26.4.x Minecraft still decides admission. If all checks fail, Minecraft can disconnect the client before password login. If a loader lacks the session-service hook, its vanilla check remains in effect. Older clients without a UUID use stored account preferences. If the server IP is blocked, check outbound connectivity with your host. If only the client is blocked, changing server settings cannot repair the client session.
+
+With `[none]` or `[none, profile]`, `online-players=auth` falls back to `password` for players verified by Minecraft. On offline servers there is no verified group in this configuration. Everyone follows `offline-players`.
+
+The default is `online-players=auth`, `offline-players=server`, `mojang-auth=[session]`. For a proxy, keep the backend restricted to trusted proxies. AuthCore skips direct premium verification behind a proxy.
+
+### Upgrading an existing server
+
+AuthCore reads the old switches when their replacements are missing. Explicit new settings take precedence. Restart after editing `config/authcore/session.conf`.
+
+| Old key under `session.authentication` | Replacement |
+|---|---|
+| `premium-auto-login=true` | `online-players=auth` and `mojang-auth=[session]` |
+| `premium-auto-login=false` | `online-players=password` and `mojang-auth=[none]` to preserve the previous offline-server behavior. Use `[session]` to verify before asking for a password. |
+| `allow-offline-players=false` | `offline-players=disable`, even if hybrid access was enabled |
+| `allow-offline-players=true` | `offline-players=server` unless hybrid access was enabled |
+| `online-mode-hybrid=true` with offline access | `offline-players=password` |
+| `reserve-premium-names=true` | Append `profile` to the verification list, including `[none, profile]` for local password servers |
+
+The obsolete `enable` value migrates to `password`. An upgrade never enrolls players in indefinite trust automatically. The old `session.enable-sessions=false` disables normal reconnects under `server` with `timeout-ms=0`. An explicit `password-less` policy is independent of this setting. The old `session-from-same-ip-only`, `require-token-for-resume` and `vanilla-resume-risk` options are retired. Local reconnects always require matching IP and proof. Minecraft’s `online-mode` stays in `server.properties`.
+
+### Customizing disconnect messages
+
+Edit the `login-denials` block in `config/authcore/messages.conf` or the active `messages-<language>.conf`. For example, change this entry in the existing block.
+
+```hocon
+outage-offline-disabled = "Minecraft authentication is unavailable and this server does not allow offline players. Please contact a server admin."
+```
+
+| Message key | When players see it |
+|---|---|
+| `online-only` | An online server follows the default policy and rejects an offline login. |
+| `offline-disabled` | The operator explicitly disabled offline players. |
+| `verified-disabled` | A verified player joins when only unverified logins are allowed. |
+| `outage-online-only` | Minecraft authentication is unavailable on a strict online server. |
+| `outage-offline-disabled` | Verification is unavailable and offline access was explicitly disabled, including on offline servers. |
+| `outage-reconnect` | Local accounts are allowed but Minecraft cannot finish this connection. |
+| `session-rejected` | The session service did not confirm the session. This alone does not establish an outage or an IP block. |
+| `profile-mismatch` | The verified account differs from the claimed profile. |
+| `no-route` | The configured rules leave no direct Java login path. |
+| `invalid-policy` | A setting or route list is invalid. |
+
+If AuthCore can continue after a service outage, the connection remains unverified and the offline rules apply. An outage never grants premium privileges. Protected accounts can still require proof. The client launcher can also reject a session before the server has a chance to send a message.
 
 Keep proxy support disabled for direct connections. Run `/authcore validate` to check the current policy or preview `premium`, `hybrid` or `proxy`. Back up the world and accounts together before enabling `premium-real-uuid`. A UUID change can affect inventories, claims and permissions.
+
+### Troubleshooting session failures
+
+With debug logging enabled, look for `attempting fallback` and the route name. An ordinary rejection never triggers retries. Minecraft-controlled verification still requires a valid session. If Minecraft reports that authentication is unavailable, AuthCore warns once per minute while failures continue. Check service status, DNS and outbound HTTPS to `sessionserver.mojang.com` from the server host. If a different network works, check routing and IP restrictions on the side that changed. A username rejection alone cannot confirm an IP block.
+
+Set `debug-mode=true` in `config/authcore/settings.conf` and restart. Search for `[Login]`. A missing client response points to the launcher or its connection. A failure after the client responds warrants checking the server's connection too. Verification failures never grant premium access. For a direct server that should use passwords only, use online-mode=false, mojang-auth=[none] and offline-players=password. Plan account migration first, since changing server mode can change player UUIDs and lock out passwordless accounts.
 
 * **Lobby commands** use exact allowlist entries. For a namespaced command such as `other:help`, add that full name if you intend to make it available before login. `/l` and `/reg` need `session.authentication.short-aliases=true`, a restart and unclaimed aliases.
 * **Bedrock** requires Geyser and Floodgate on a trusted deployment. The optional `floodgate-auto-login` path requires an unlinked player, a matching dot-prefixed name and an XUID-derived UUID. Linked players and existing password accounts receive no automatic grant.
@@ -170,6 +288,8 @@ Filter by **both loader and game version** on Modrinth. For example, Forge 1.20.
 | `authcore-26.4.1-neoforge-<v>.jar` | **26.4 and 26.4.1** | NeoForge | 25 | Experimental |
 
 > [!NOTE]
+> **Fabric 1.16.4** was tested with Fabric API `0.42.0+1.16`. Use this build on 1.16.4. With `0.29.3+1.16`, Fabric API’s login networking registry kept disconnected players in memory after repeated joins.
+
 > **Legacy Forge** requires Java 17. Use the matching jar for 1.17.1 through 1.20.1. Use Fabric for 1.16 through 1.16.4 and for 1.17. See the [loader matrix](test/README.md#matrix) for exact versions.
 
 ### Experimental Forge 1.16.5
@@ -227,7 +347,7 @@ flowchart TD
 
     subgraph AuthEval["2. Authentication & Verification"]
         Limbo --> CheckMode{"Server / Account Mode"}
-        CheckMode -->|Premium Auto-Login| MojangCheck["Async Mojang Session Verification\n(Resilient to Mojang API Outages)"]
+        CheckMode -->|Premium Auto-Login| MojangCheck["Minecraft session verification"]
         MojangCheck -->|Verified| PassAuth["Bypass Password Auth"]
         CheckMode -->|Offline / Cracked| PromptAuth["Display Dynamic Title / Action Bar\nPrompt /register or /login"]
         PromptAuth --> CaptchaCheck{"Risk Score Triggered?"}
@@ -238,7 +358,7 @@ flowchart TD
 
     subgraph SessionBind["3. Session Binding & In-Game Release"]
         CredentialCheck -->|Success| PassAuth
-        PassAuth --> SessionIssue["Issue Session Token & Redis SSO Broadcast"]
+        PassAuth --> SessionIssue["Link eligible account and publish optional Redis SSO"]
         SessionIssue --> RestoreState["Restore Player Position, Inventory & Capabilities"]
         RestoreState --> InGame([Full Game Access Granted])
     end
@@ -252,7 +372,7 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 
 | Layer | Mechanism | Threat Vectors Mitigated |
 |:---:|:---|:---|
-| **1. Session Binding** | Per-server random 32-byte companion attestation key rotated on reload | Companion spoofing, replay attacks, session token theft |
+| **1. Session Binding** | Fresh verified identity, account, IP and password hash | Reuse of a name or IP without verified ownership |
 | **2. Packet Sequence Validation** | Strict `HELLO` → `SETTINGS` → `READY` login state machine | Headless clients skipping initialization packets, out-of-order exploits |
 | **3. Behavioral Profiling** | ClientGuard risk engine: client brand anomalies, ghost clients, tab probing | Macro injection, automated scanners, packet flooders |
 | **4. Look-Pattern Analysis** | Camera rotation delta variance (coefficient of variation profiling) | Bots with frozen pitch/yaw or robotic linear camera movement |
@@ -262,7 +382,7 @@ AuthCore deploys a **7-layer defense-in-depth security stack** designed to make 
 
 ### Security controls
 - **Fail-Closed Defaults**: Proxy authentication mandates Redis synchronization; an empty `trusted-proxies` list automatically turns off insecure proxy ingestion.
-- **Attestation keys** are generated on first boot. Back up the key material securely when moving the server.
+- **Account links** persist in the server database. No client keys or tokens are needed.
 - **Rate limits** track repeated requests and expire old entries.
 - **Lobby restrictions** apply at the packet and command dispatcher layers. Test both with your modpack.
 
@@ -334,7 +454,10 @@ cache-max-users = 20000      # Bounded LRU cache size
 # session.conf
 session {
     # Server online/offline mode is automatically detected from server.properties!
-    timeout-ms = 3600000     # Active session validity (60 minutes)
+    online-players = auth
+    offline-players = server
+    mojang-auth = [session]
+    timeout-ms = 3600000     # Ordinary reconnects only (60 minutes)
 
     account-lock {
         enabled = true
@@ -396,16 +519,16 @@ All features in AuthCore are **modular and optional**. Zero setup is required fo
 | **Human Action Captcha** | `lobby.captcha` | Eliminates 99% of login bots by assigning physical tasks (sneak/jump/look) to suspicious joins | `lobby { captcha { enabled = true } }` |
 | **2FA / MFA (TOTP & Email)** | `session.authentication` | Shields high-value staff and player accounts from stolen/leaked passwords | `session { authentication { allow-totp-support = true } }` |
 | **Account Lock & Brute-Force** | `session.account-lock` | Halts dictionary attacks by temporarily locking accounts after repeated bad passwords | `session { account-lock { enabled = true } }` |
-| **Persistent Sessions** | `session.enable-sessions` | Enhances player UX by remembering verified logins on reconnect from the same IP | `session { enable-sessions = true }` |
+| **Linked sign-in** | `session.online-players` | Remember a verified profile after password login | `session { online-players = password-less }` |
 | **ClientGuard Risk Engine** | `session.client-guard` | Detects macro injection, ghost clients, and packet floods using 0-100 risk scores | `session { client-guard { enabled = true } }` |
 | **AuthIntelligence** | `session.auth-intelligence` | Identifies credential stuffing bursts, multi-account bot farms, and IP rotation | `session { auth-intelligence { ... } }` |
 | **Lobby Help Dialog** (1.21.6+) | On by default | Shows password rules, privacy tips and the time limit to players who still need to log in or register | `lobby.conf` under `lobby.help-dialog` and `messages-<lang>.conf` under `prompt-user-help-dialog` |
 | **Network Rate Limits** | `session.rate-limit` | Absorbs connection and login floods per IP address without crashing the main thread | `session { rate-limit { enabled = true } }` |
 | **CIDR IP Rules** | `ip-rules.conf` | Explicitly whitelist or blacklist IPv4/IPv6 addresses and CIDR ranges (e.g. VPN/hosting ranges); any `allow` line switches to whitelist mode | `deny 45.155.0.0/16` · `deny 2001:db8::/32` |
-| **Network-Wide SSO** | `session.sso` + Redis | Single sign-on across multi-server proxy networks; authenticate once, play anywhere | `database { redis { enabled = true } }` + `sso { enabled = true }` |
+| **Network-Wide SSO** | `session.sso` + Redis | Requires fresh identity verification and matching account, IP and password hash | `database { redis { enabled = true } }` + `session { sso { enabled = true } }` |
 | **Web Administration Panel** | `session.web-panel` | Secure token-authenticated browser interface and REST API for remote management | `session { web-panel { enabled = true; token = "..." } }` |
 | **Honeypot Scanner Trap** | `session.honeypot` | Listens on a dummy port, automatically trapping and blocking malicious network scanners | `session { honeypot { enabled = true; port = 25599 } }` |
-| **Hybrid Auto-Login** | `session.authentication` | Automatically logs in verified Mojang accounts while allowing cracked clients | `session { authentication { premium-auto-login = true } }` |
+| **Hybrid Auto-Login** | `session` | Automatically logs in verified Mojang accounts while allowing cracked clients | `session { online-players = auth, offline-players = password, mojang-auth = [session] }` |
 | **Premium Skins (offline servers)** | `session.authentication` | Verified premium players get their real Mojang skin on offline-mode servers; the offline UUID and all player data stay untouched | `session { authentication { premium-skins = true } }` |
 | **Premium Real UUID (offline servers)** | `session.authentication` | Opt-in: verified premium players join with their real Mojang UUID. Vanilla player data is moved once with `.authcore-bak` backups; data other mods store per UUID is not migrated - read the changelog notes first | `session { authentication { premium-real-uuid = false } }` |
 | **Proxy Forwarding** | `session.proxy-support` | Unpacks the real client IP from BungeeCord / Velocity-legacy forwarding payloads, with trusted-source validation | `session { proxy-support { enabled = true; protocol = "auto"; trusted-proxies = ["10.0.0.5"] } }` |
@@ -442,7 +565,7 @@ AuthCore natively supports Minecraft proxy architectures, whether deployed as a 
 - **Velocity Modern Forwarding**: not performed by AuthCore - pair it with FabricProxy-Lite (Fabric) or Proxy-Compatible-Forge (Forge/NeoForge), or use Velocity legacy (bungeecord) forwarding, which AuthCore reads natively. Setting `protocol = "velocity"` logs one startup notice so the gap is visible.
 - **Cross-Mod Interop Channel (`authcore:auth`)**: Emits `AUTH_CHANGED|<uuid>|<username>|<1|0>` network packets on every 1.16-26.x loader, allowing AuthCore to run alongside foreign backend auth plugins.
 - **Proxy Session Bridge (BungeeCord + Velocity)**: The bundled proxy plugin registers `authcore:auth` and `bungeecord:main` (subchannel `AuthCore`), consumes client-sent messages on them so they can never be spoofed or forwarded, and only accepts a well-formed `AUTH_CHANGED` with a canonical UUID.
-- **Redis SSO Hub-to-Game Transfers**: Players authenticated in hub/limbo servers maintain session validity when transferred across backend game nodes without being re-prompted for passwords.
+- **Redis SSO** requires the same verified identity, address and shared account data on each backend. Explicit password policies and second-factor checks take precedence.
 - **Fail-Closed Proxy Enforcement**: Direct connections bypassing the proxy are rejected outright when proxy support is active.
 - **Blocking Unauthenticated Transfers**: Off by default. Turn it on in `authcore-proxy.properties`, in the proxy plugin's data folder:
 
@@ -534,7 +657,7 @@ test/docker/run-tests.sh --groups 26.4.1 --all
 ```
 
 - **Built against**: Fabric Loader 0.20.1 with Fabric API 0.170.1, Forge 68.0.2 and NeoForge 26.4.1.7-beta.
-- On offline servers with premium auto-login enabled, AuthCore requests vanilla session verification for version 4 UUIDs. Some launchers send a random version 4 UUID even in offline mode. If the client reports **Invalid session**, use the password accounts settings above for a password-only server, or launch with the standard offline UUID. A failed verification never grants password access on that connection.
+- On offline servers with `mojang-auth=[session]`, AuthCore requests vanilla session verification for version 4 UUIDs. Some launchers send a random version 4 UUID even in offline mode. If the client reports **Invalid session**, use the password accounts settings above for a password-only server, or launch with the standard offline UUID. A failed verification never grants password access on that connection.
 - For **Failed to verify username** with `online-mode=true`, sign back in through the launcher and retry against the same server with AuthCore temporarily removed on a test copy. Strict online mode uses vanilla verification. Enable AuthCore debug logging to see which login path was selected before the failure.
 
 #### Troubleshoot a 26.4 or 26.4.1 login
@@ -544,7 +667,7 @@ Set `debug-mode=true` in `config/authcore/settings.conf`, restart, reproduce the
 | Log message | What to check |
 |---|---|
 | `No session response received` | The client disconnected before answering. Check its log for an invalid session or network error. The server cannot see the client-side reason. |
-| `No matching session was confirmed` | Sign back in through the launcher. On an offline server, check whether the launcher sent a random version 4 UUID and premium auto-login requested verification. |
+| `No matching session was confirmed` | Sign back in through the launcher. On an offline server, check whether the launcher sent a random version 4 UUID and the configured session check requested verification. |
 | `Authentication service unavailable` | Check the server's connectivity and authentication service status. |
 | `Minecraft denied access at the whitelist` | Check the whitelist entry for the active profile. If you also see `session verified`, authentication succeeded. |
 
@@ -558,14 +681,14 @@ The January 1 Fabric, Forge and NeoForge builds also trace elapsed milliseconds 
 [Login] Alex | entered play | online-mode=false, checking client and maintenance policy
 [Login] Alex | account lookup in 2 ms | new player
 [Login] Alex | identity | verified Java session=false, Bedrock=false, proxy support=false
-[Login] Alex | session resume checks | active=false, UUID matches=true, address policy=not applicable, registered=false
+[Login] Alex | reconnect accepted | offline fingerprint matched (unverified)
 [Login] Alex | entering restricted lobby | registration required
 [Login] Alex | account state | SIGNED_OUT -> LIMBO
 ```
 
 If the trace ends at server configuration, check the loader's network messages before troubleshooting passwords. In `LIMBO`, look for registration, password or second-factor checks. `AUTHENTICATED` confirms that AuthCore granted access. A return to `SIGNED_OUT` ends the session.
 
-On NeoForge 26.4.1.7-beta, repeated vanilla client connections sometimes failed during configuration with `Duplicate handler name: neoforge:vanilla_filter`, including on a server without AuthCore. We tested the same offline profiles successfully on NeoForge 26.4.1.9-beta and Forge 68.0.2.
+NeoForge 26.4.1.7-beta and 26.4.1.9-beta can disconnect vanilla clients during configuration when two threads update `neoforge:vanilla_filter` concurrently. The AuthCore NeoForge 26.4.x JAR schedules that update on the connection’s Netty thread. If you still see this error, include the loader version and the first exception from the server log when reporting it.
 
 ---
 
@@ -641,7 +764,7 @@ Seven build targets produce 15 jars. The full matrix schedules 100 combinations 
 <details>
 <summary><b>Can offline and premium players both play on an online-mode server?</b></summary>
 <br>
-On this branch, direct online servers must set <code>session.authentication.online-mode-hybrid=true</code> and <code>allow-offline-players=true</code> for mixed access. This needs a compatible login hook and <code>enforce-secure-profile=false</code>. Existing mixed servers must opt in before upgrading. On direct <code>online-mode=false</code> servers use <code>premium-auto-login=true</code> and disable proxy support.
+For direct mixed access, use <code>session.offline-players=password</code> and choose <code>session.online-players=auth</code>, <code>password-less</code> or <code>password</code>. Online mixed access requires a compatible hook and <code>enforce-secure-profile=false</code>. See the <a href="#login-modes-and-account-migration">login modes</a> before changing existing servers.
 </details>
 
 <details>

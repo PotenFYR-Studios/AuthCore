@@ -1,6 +1,5 @@
 package in.potenfyr.authcore.security;
 
-import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
@@ -8,8 +7,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import in.potenfyr.authcore.AuthCoreServer;
 import in.potenfyr.authcore.models.Config;
 import in.potenfyr.authcore.models.User;
@@ -21,32 +18,13 @@ import net.minecraft.server.level.ServerPlayer;
  *
  * <p>Builds a per-player behavioral profile from packet-level and gameplay signals and turns
  * them into a weighted risk score with a decision matrix (alert / 2FA-required / kick).
- * The companion mod (client side of the same jar) is always optional: every check is
- * risk-based, and vanilla clients keep the normal chat-login flow, only accruing small risk
- * penalties where a signal genuinely suggests automation.
- *
  * <p>Signals tracked: brand anomaly, missing client settings, ghost behaviour, packet/click/
- * chat/payload floods, tab-completion probing, companion attestation failures, confusable
- * names, concurrent logins and session-token mismatches.
+ * chat/payload floods, tab-completion probing, confusable
+ * names and concurrent logins.
  */
 public final class ClientGuard {
 
   private ClientGuard() {}
-
-  /** Companion protocol version - bump when the payloads change. */
-  public static final int PROTOCOL_VERSION = 1;
-
-  /** Payload markers exchanged on the interop channel. */
-  public static final String MSG_HELLO = "HELLO";
-  public static final String MSG_CHALLENGE = "CHALLENGE";
-  public static final String MSG_CHALLENGE_RESP = "CHALLENGE_RESP";
-  public static final String MSG_SESSION_TOKEN = "SESSION_TOKEN";
-  public static final String MSG_SESSION_TOKEN_ECHO = "SESSION_TOKEN_ECHO";
-  /** Server -> client: the player is locked in the auth lobby - the companion opens its
-   *  in-game GUI (login/register) automatically. */
-  public static final String MSG_IN_LOBBY = "IN_LOBBY";
-  /** Server -> client: the player authenticated - the companion closes its in-game GUI. */
-  public static final String MSG_OUT_OF_LOBBY = "OUT_OF_LOBBY";
 
   /** Individual detection signals (each maps to a risk weight). */
   public enum Signal {
@@ -59,13 +37,9 @@ public final class ClientGuard {
     PAYLOAD_FLOOD(10, "custom payload rate exceeded"),
     UNKNOWN_CHANNEL(10, "unregistered channel payloads in lobby"),
     TAB_PROBE(10, "command-tab-completion probing in lobby"),
-    COMPANION_SPOOF(40, "claimed the AuthCore companion but failed attestation"),
-    ATTESTATION_LOST(20, "passed attestation but failed a re-challenge"),
     NAME_CONFUSABLE(20, "username is confusable with a registered account"),
     CONCURRENT_FARM(25, "multiple different accounts from the same IP in a short window"),
     CONCURRENT_LOGIN(25, "same account connected from a different connection"),
-    SESSION_TOKEN_MISSING(10, "companion claimed session resume without a token"),
-    VANILLA_RESUME(10, "session resumed by IP only (no companion token)"),
     OVERSIZED_PAYLOAD(15, "custom payload exceeded the lobby size limit"),
     LOOK_PATTERN(20, "look-change pattern is too regular (bot-like camera movement)");
 
@@ -223,13 +197,6 @@ public final class ClientGuard {
       }
     }
 
-    // companion attestation state
-    public volatile boolean claimsCompanion = false;
-    public volatile boolean attestationOk = false;
-    public volatile String pendingNonce = null;
-    public volatile long challengeIssuedAtMs = 0L;
-    public volatile String sessionTokenClaim = null;
-
     // signals + risk
     public final Set<Signal> signals = ConcurrentHashMap.newKeySet();
     public volatile int risk = 0;
@@ -265,11 +232,6 @@ public final class ClientGuard {
     public void recomputeRisk() {
       int total = 0;
       for (Signal s : signals) total += s.weight;
-      Config.Session.ClientGuardConfig cfg = config();
-      if (cfg != null && signals.contains(Signal.COMPANION_SPOOF))
-        total = total - Signal.COMPANION_SPOOF.weight + cfg.companionSpoofRisk;
-      if (cfg != null && signals.contains(Signal.VANILLA_RESUME))
-        total = total - Signal.VANILLA_RESUME.weight + cfg.vanillaResumeRisk;
       risk = Math.min(100, total);
     }
 
@@ -300,12 +262,12 @@ public final class ClientGuard {
     }
   }
 
-  private static final Map<net.minecraft.world.entity.player.Player, Profile> PROFILES = new ConcurrentHashMap<>();
+  private static final Map<net.minecraft.server.network.ServerGamePacketListenerImpl, Profile> PROFILES = new ConcurrentHashMap<>();
   private static final Map<UUID, Profile> PROFILES_BY_UUID = new ConcurrentHashMap<>();
 
   /** Concurrent-farm detection: IP → recent (username, timestamp) pairs. */
-  private static final Map<String, java.util.List<java.util.Map.Entry<String, Long>>> IP_RECENT_USERNAMES =
-      new ConcurrentHashMap<>();
+  private static final Map<String, Map<String, Long>> IP_RECENT_USERNAMES =
+      new java.util.LinkedHashMap<>(256, 0.75f, true);
 
   /** Window (ms) for counting distinct usernames per IP. */
   private static final long FARM_WINDOW_MS = 5_000L;
@@ -324,20 +286,20 @@ public final class ClientGuard {
 
   public static Profile onJoin(ServerPlayer player) {
     Profile p = new Profile(player.getUUID(), player.getName().getString());
-    PROFILES.put(player, p);
+    PROFILES.put(player.connection, p);
     PROFILES_BY_UUID.put(p.uuid, p);
     AuthCoreServer.LOGGER.debug(
         false, "{} | ClientGuard profile created (join)", p.username);
     return p;
   }
 
-  public static void onLeave(net.minecraft.world.entity.player.Player player) {
-    if (player == null) return;
-    Profile p = PROFILES.remove(player);
+  public static void onLeave(net.minecraft.server.network.ServerGamePacketListenerImpl connection) {
+    if (connection == null) return;
+    Profile p = PROFILES.remove(connection);
     if (p == null) return;
     AuthCoreServer.LOGGER.debug(
         false, "{} | ClientGuard profile dropped (leave, risk {})", p.username, p.risk);
-    PROFILES_BY_UUID.remove(p.uuid);
+    PROFILES_BY_UUID.remove(p.uuid, p);
   }
 
   // --------------------------------------------------------------- concurrent-farm detection
@@ -357,61 +319,47 @@ public final class ClientGuard {
       return;
 
     long now = System.currentTimeMillis();
-    List<Map.Entry<String, Long>> list =
-        IP_RECENT_USERNAMES.computeIfAbsent(ipAddress, k -> new java.util.ArrayList<>());
-
-    synchronized (list) {
-      // prune stale entries
-      list.removeIf(e -> now - e.getValue() > FARM_WINDOW_MS);
-      list.add(new java.util.AbstractMap.SimpleEntry<>(username, now));
-
-      // count distinct usernames in the window
-      Set<String> distinct = new java.util.HashSet<>();
-      for (Map.Entry<String, Long> e : list) distinct.add(e.getKey());
-      if (distinct.size() >= FARM_THRESHOLD) {
-        AuthCoreServer.LOGGER.warn(
-            false,
-            "{} | CONCURRENT_FARM detected: {} distinct usernames from {} in {}ms",
-            username,
-            distinct.size(),
-            ipAddress,
-            FARM_WINDOW_MS);
-        SecurityLog.log(
-            "CONCURRENT_FARM",
-            ipAddress
-                + " had "
-                + distinct.size()
-                + " distinct usernames within "
-                + FARM_WINDOW_MS
-                + "ms");
-        in.potenfyr.authcore.network.Webhook.sendEmbed(
-            "AuthCore - Concurrent Farm",
-            "**"
-                + ipAddress
-                + "** had **"
-                + distinct.size()
-                + "** distinct usernames within "
-                + FARM_WINDOW_MS
-                + "ms (bot-farm signal)",
-            0xE74C3C);
-        if (uuid != null) {
-          Profile profile = profile(uuid);
-          if (profile != null) profile.addSignal(Signal.CONCURRENT_FARM);
-        }
-      }
+    int distinct;
+    synchronized (IP_RECENT_USERNAMES) {
+      var names = IP_RECENT_USERNAMES.computeIfAbsent(ipAddress, k -> new java.util.LinkedHashMap<>());
+      if (IP_RECENT_USERNAMES.size() > 4096)
+        IP_RECENT_USERNAMES.remove(IP_RECENT_USERNAMES.keySet().iterator().next());
+      names.values().removeIf(time -> now - time > FARM_WINDOW_MS);
+      names.remove(username);
+      names.put(username, now);
+      if (names.size() > 64) names.remove(names.keySet().iterator().next());
+      distinct = names.size();
     }
-
-    // Keep attacker-controlled IP cardinality from becoming an unbounded memory sink.
-    if (IP_RECENT_USERNAMES.size() > 4096) {
-      long cutoff = now - FARM_WINDOW_MS;
-      IP_RECENT_USERNAMES.entrySet().removeIf(
-          entry -> {
-            List<Map.Entry<String, Long>> entries = entry.getValue();
-            synchronized (entries) {
-              entries.removeIf(e -> e.getValue() < cutoff);
-              return entries.isEmpty();
-            }
-          });
+    if (distinct >= FARM_THRESHOLD) {
+      AuthCoreServer.LOGGER.warn(
+          false,
+          "{} | CONCURRENT_FARM detected: {} distinct usernames from {} in {}ms",
+          username,
+          distinct,
+          ipAddress,
+          FARM_WINDOW_MS);
+      SecurityLog.log(
+          "CONCURRENT_FARM",
+          ipAddress
+              + " had "
+              + distinct
+              + " distinct usernames within "
+              + FARM_WINDOW_MS
+              + "ms");
+      in.potenfyr.authcore.network.Webhook.sendEmbed(
+          "AuthCore - Concurrent Farm",
+          "**"
+              + ipAddress
+              + "** had **"
+              + distinct
+              + "** distinct usernames within "
+              + FARM_WINDOW_MS
+              + "ms (bot-farm signal)",
+          0xE74C3C);
+      if (uuid != null) {
+        Profile profile = profile(uuid);
+        if (profile != null) profile.addSignal(Signal.CONCURRENT_FARM);
+      }
     }
   }
 
@@ -434,7 +382,8 @@ public final class ClientGuard {
   }
 
   public static Profile profile(net.minecraft.world.entity.player.Player player) {
-    return player == null ? null : PROFILES.get(player);
+    return player instanceof ServerPlayer serverPlayer && serverPlayer.connection != null
+        ? PROFILES.get(serverPlayer.connection) : null;
   }
 
   // --------------------------------------------------------------- rate hooks
@@ -550,161 +499,6 @@ public final class ClientGuard {
     p.touch();
   }
 
-  // ------------------------------------------------------- companion attestation
-
-  /** Sends a fresh challenge to a companion-claiming client. */
-  public static void issueChallenge(ServerPlayer player) {
-    Profile p = profile(player);
-    if (p == null) return;
-    String nonce = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
-    p.pendingNonce = nonce;
-    p.challengeIssuedAtMs = System.currentTimeMillis();
-    in.potenfyr.authcore.network.AuthInterop.sendCompanion(
-        player, MSG_CHALLENGE + "|" + PROTOCOL_VERSION + "|" + nonce);
-  }
-
-  /** Verifies a challenge response (constant-time). Returns true when valid. */
-  public static boolean verifyChallenge(ServerPlayer player, String mac) {
-    Profile p = profile(player);
-    if (p == null || p.pendingNonce == null || mac == null) return false;
-    String expected = hmac(p.pendingNonce + ":" + player.getUUID());
-    p.pendingNonce = null;
-    boolean ok = constantTimeEquals(expected, mac);
-    if (ok) {
-      p.attestationOk = true;
-      p.signals.remove(Signal.COMPANION_SPOOF);
-      p.recomputeRisk();
-    } else {
-      p.addSignal(Signal.COMPANION_SPOOF);
-    }
-    return ok;
-  }
-
-  /** Clears all pending companion challenges (called when the attestation key rotates). */
-  public static void invalidateAllPendingChallenges() {
-    int cleared = 0;
-    for (Profile p : PROFILES.values()) {
-      if (p.pendingNonce != null) {
-        p.pendingNonce = null;
-        p.attestationOk = false;
-        cleared++;
-      }
-    }
-    if (cleared > 0)
-      AuthCoreServer.LOGGER.info(
-          true, "Invalidated {} pending companion challenges (key rotation).", cleared);
-  }
-
-  /** HMAC-SHA256 over the payload using the per-server attestation key. */
-  public static String hmac(String payload) {
-    try {
-      String key = in.potenfyr.authcore.security.AttestationKeyManager.get();
-      if (key == null || key.isBlank()) {
-        AuthCoreServer.LOGGER.warn(false, "HMAC called before attestation key was loaded");
-        return "";
-      }
-      Mac mac = Mac.getInstance("HmacSHA256");
-      mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-      byte[] out = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
-      StringBuilder sb = new StringBuilder(out.length * 2);
-      for (byte b : out) sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
-      return sb.toString();
-    } catch (Exception e) {
-      return "";
-    }
-  }
-
-  // --------------------------------------------------------------- session tokens
-
-  /** Records the session-token claim from a companion client (verified later). */
-  public static void claimSessionToken(ServerPlayer player, String token) {
-    Profile p = profile(player);
-    if (p == null) return;
-    p.sessionTokenClaim = token;
-    p.touch();
-  }
-
-  /**
-   * Post-join verification (called a few seconds after join): a companion-claiming client
-   * must present a valid session token when resuming; otherwise the session is revoked.
-   * Also handles network-wide SSO trust (Redis) when enabled.
-   */
-  public static void verifySessionClaim(ServerPlayer player) {
-    Profile p = profile(player);
-    if (p == null || player == null || player.connection == null) return;
-    User user = User.getUser(p.username, p.uuid);
-    if (user == null || user.connection != player.connection) return;
-
-    // Network-wide SSO: a remote server holds an active login for this player. Trust it
-    // when the companion presents the matching ticket token (or when trustVanilla is set).
-    if (AuthCoreServer.config.session.sso.enabled && user.isRegistered.get()) {
-      boolean remoteTrusted = false;
-      if (p.sessionTokenClaim != null && in.potenfyr.authcore.network.RedisManager.verifySso(p.uuid, p.sessionTokenClaim)) {
-        remoteTrusted = true;
-      } else if (AuthCoreServer.config.session.sso.trustVanilla
-          && in.potenfyr.authcore.network.RedisManager.hasSso(p.uuid)) {
-        // trustVanilla skips the companion token, so the session must be bound to the joining
-        // network address: otherwise anyone claiming the victim's UUID while an SSO ticket
-        // exists authenticates without a password. The stored last-login IP is the address the
-        // session was created from (updated by User.login on the server that authenticated).
-        String joinedIp = player.getIpAddress();
-        if (joinedIp != null && joinedIp.equals(user.ipAddress)) {
-          remoteTrusted = true;
-        } else {
-          AuthCoreServer.LOGGER.debug(
-              false,
-              "{} | SSO trustVanilla rejected - join IP {} differs from the session IP {}",
-              p.username,
-              joinedIp,
-              user.ipAddress);
-        }
-      }
-      if (remoteTrusted && !user.isAuthenticated.get()) {
-        AuthCoreServer.LOGGER.info(
-            true, "{} authenticated via network SSO (Redis)", p.username);
-        in.potenfyr.authcore.security.SecurityLog.log("SSO_LOGIN", p.username + " | trusted from the network");
-        in.potenfyr.authcore.network.RedisManager.publishEvent(
-            "sso-login", p.username, "authenticated via network single sign-on");
-        user.login(player);
-        return;
-      }
-    }
-
-    if (p.claimsCompanion) {
-      if (p.sessionTokenClaim != null && user.verifySessionToken(p.sessionTokenClaim)) {
-        // full-trust resume - clear the vanilla-resume penalty
-        p.signals.remove(Signal.VANILLA_RESUME);
-        p.recomputeRisk();
-        // Auth intelligence: session-token replay from a different IP.
-        in.potenfyr.authcore.security.AuthIntelligence.recordSessionClaim(user, player.getIpAddress());
-        AuthCoreServer.LOGGER.debug(
-            true, "{} resumed session with a valid companion session token", p.username);
-      } else {
-        p.addSignal(Signal.SESSION_TOKEN_MISSING);
-        // Only revoke the session when the player is STILL unauthenticated in the lobby. An
-        // already-authenticated player (premium auto-login, manual login this join) must never
-        // be kicked over a stale/absent companion token (e.g. the payload channel is disabled
-        // or the client never received the rotated token) - the session was not resumed via
-        // the token claim, so there is nothing to revoke.
-        if (user.isInLobby.get() && user.isActiveSession.get()) {
-          AuthCoreServer.LOGGER.toKick(false, player.connection, AuthCoreServer.messages.promptUserSessionExpired);
-          AuthCoreServer.LOGGER.warn(
-              false,
-              "{} claimed a companion session resume without a valid token - session revoked",
-              p.username);
-        }
-      }
-    } else if (user.isActiveSession.get()) {
-      // vanilla client resuming by IP only - small penalty, keep the flow working
-      Config.Session.ClientGuardConfig cfg = config();
-      if (cfg != null && cfg.requireTokenForResume) {
-        p.addSignal(Signal.VANILLA_RESUME);
-        AuthCoreServer.LOGGER.debug(
-            true, "{} resumed session by IP only (vanilla client) - risk penalty applied", p.username);
-      }
-    }
-  }
-
   // ------------------------------------------------------------------ tick loop
 
   private static void kickExpired(ServerPlayer player, long elapsedMs) {
@@ -713,7 +507,7 @@ public final class ClientGuard {
         in.potenfyr.authcore.util.TimeManager.toDuration(Math.max(1000L, elapsedMs)));
   }
 
-  /** Per-tick driver: ghost/settings watchdogs, re-challenges, risk enforcement. */
+  /** Per-tick driver: ghost/settings watchdogs, risk enforcement. */
   public static void tick(net.minecraft.server.MinecraftServer server) {
     Config.Session.ClientGuardConfig cfg = config();
     if (cfg == null || !cfg.enabled) return;
@@ -747,26 +541,6 @@ public final class ClientGuard {
           AuthCoreServer.LOGGER.warn(
               false, "{} was kicked as a ghost client (no activity for {}s)", p.username, cfg.ghostKickAfterSec);
           continue;
-        }
-      }
-
-      // ---- companion re-challenge ---------------------------------------------
-      if (p.claimsCompanion && cfg.challengeTimeoutSec > 0) {
-        long sinceChallenge = p.pendingNonce != null ? now - p.challengeIssuedAtMs : 0;
-        if (p.pendingNonce != null && sinceChallenge > cfg.challengeTimeoutSec * 1000L) {
-          p.pendingNonce = null;
-          p.addSignal(p.attestationOk ? Signal.ATTESTATION_LOST : Signal.COMPANION_SPOOF);
-          if (p.attestationOk) {
-            // downgrade: force re-login for a companion that stopped answering
-            kickExpired(player, now - p.joinMs);
-            p.attestationOk = false;
-            continue;
-          }
-        }
-        if (cfg.reChallengeIntervalSec > 0
-            && p.pendingNonce == null
-            && (p.lastActivityMs == p.joinMs || now - p.challengeIssuedAtMs > cfg.reChallengeIntervalSec * 1000L)) {
-          issueChallenge(player);
         }
       }
 
@@ -926,13 +700,6 @@ public final class ClientGuard {
   private static Config.Session.ClientGuardConfig config() {
     if (AuthCoreServer.config == null) return null;
     return AuthCoreServer.config.session.clientGuard;
-  }
-
-  private static boolean constantTimeEquals(String a, String b) {
-    if (a == null || b == null || a.length() != b.length()) return false;
-    int diff = 0;
-    for (int i = 0; i < a.length(); i++) diff |= a.charAt(i) ^ b.charAt(i);
-    return diff == 0;
   }
 
   /** Common Cyrillic/Greek/Latin confusables. */

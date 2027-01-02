@@ -214,15 +214,6 @@ public final class Compat {
     } catch (RuntimeException ignored) {
       // client correction is best-effort
     }
-    *//*?} else if < 1.19.4 {*/
-    /*// Classic shape (1.17-1.19.3): (double, double, double, float, float, Set<Relative>, int, boolean)
-    try {
-      player.connection.send(
-          new net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket(
-              x, y, z, yaw, pitch, java.util.Set.of(), teleportId(), false));
-    } catch (RuntimeException ignored) {
-      // client correction is best-effort
-    }
     *//*?} else {*/
     // Direct, build-remapped record shape (1.21.2+). The previous Class.forName lookup of
     // "net.minecraft...ClientboundPlayerPositionPacket" only matched Mojang-named runtimes, so on
@@ -289,67 +280,41 @@ public final class Compat {
     return TELEPORT_IDS.incrementAndGet();
   }
 
-  /** Teleports a player (new 1.20.5+ signature or the classic 6-arg one). */
-  public static boolean teleport(
-      ServerPlayer player,
-      ServerLevel world,
-      double x,
-      double y,
-      double z,
-      float yaw,
-      float pitch) {
-    /*? if < 1.17 {*/
-    /*player.teleportTo(world, x, y, z, yaw, pitch);
-    return true;
-    *//*?} else {*/
-    // 26.x: teleportTo(ServerLevel, double, double, double, Set<Relative>, float, float, boolean)
-    try {
-      Method m =
-          ServerPlayer.class.getMethod(
-              "teleportTo",
-              ServerLevel.class,
-              double.class,
-              double.class,
-              double.class,
-              java.util.Set.class,
-              float.class,
-              float.class,
-              boolean.class);
-      return (Boolean) m.invoke(player, world, x, y, z, java.util.Set.of(), yaw, pitch, false);
-    } catch (ReflectiveOperationException e) {
-      // fall through to the older shapes
-    }
-    try {
-      Method m =
-          ServerPlayer.class.getMethod(
-              "teleport",
-              ServerLevel.class,
-              double.class,
-              double.class,
-              double.class,
-              java.util.Set.class,
-              float.class,
-              float.class,
-              boolean.class);
-      return (Boolean) m.invoke(player, world, x, y, z, java.util.Set.of(), yaw, pitch, false);
-    } catch (ReflectiveOperationException e) {
-      try {
-        Method m =
-            ServerPlayer.class.getMethod(
-                "teleport",
-                ServerLevel.class,
-                double.class,
-                double.class,
-                double.class,
-                float.class,
-                float.class);
-        m.invoke(player, world, x, y, z, yaw, pitch);
-        return true;
-      } catch (ReflectiveOperationException ignored) {
-        return false;
+  // Resolve once by signature. Names vary across intermediary, SRG and Mojang runtimes.
+  private static final class Teleport {
+    static final Method METHOD = find();
+
+    private static Method find() {
+      Method candidate = null;
+      for (Method m : ServerPlayer.class.getMethods()) {
+        if (java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+        Class<?>[] p = m.getParameterTypes();
+        if (p.length < 6 || p.length > 8 || p[0] != ServerLevel.class
+            || p[1] != double.class || p[2] != double.class || p[3] != double.class) continue;
+        if (p.length == 6) {
+          if (p[4] != float.class || p[5] != float.class || m.getReturnType() != void.class) continue;
+        } else if (p[4] != java.util.Set.class || p[5] != float.class || p[6] != float.class
+            || (p.length == 8 && p[7] != boolean.class) || m.getReturnType() != boolean.class) continue;
+        if (candidate == null || candidate.getParameterCount() < p.length) candidate = m;
       }
+      return candidate;
     }
-    /*?}*/
+  }
+
+  public static boolean teleport(ServerPlayer player, ServerLevel world, double x, double y,
+      double z, float yaw, float pitch) {
+    Method method = Teleport.METHOD;
+    if (method == null) return false;
+    try {
+      if (method.getParameterCount() == 8)
+        return (boolean) method.invoke(player, world, x, y, z, java.util.Set.of(), yaw, pitch, false);
+      if (method.getParameterCount() == 7)
+        return (boolean) method.invoke(player, world, x, y, z, java.util.Set.of(), yaw, pitch);
+      method.invoke(player, world, x, y, z, yaw, pitch);
+      return true;
+    } catch (ReflectiveOperationException | RuntimeException failed) {
+      return false;
+    }
   }
 
   /** Reads the frozen ticks (1.17+; 0 on older versions). */
@@ -1195,14 +1160,25 @@ public final class Compat {
     return 256;
   }
 
-  /**
-   * Creates a text component (direct call - {@code Component.nullToEmpty} exists in every
-   * mapping era and returns a MutableComponent for non-null input; reflection with
-   * hard-coded names only ever matched unobfuscated 26.x runtimes).
-   */
+  // The 1.18 Fabric artifact also runs on 1.16, where several accessors were fields.
+  public static Object legacyField(Object owner, String name) {
+    for (Class<?> type = owner.getClass(); type != null; type = type.getSuperclass()) {
+      try {
+        var field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+      } catch (NoSuchFieldException next) {
+        // inherited
+      } catch (IllegalAccessException inaccessible) {
+        throw new IllegalStateException(name, inaccessible);
+      }
+    }
+    throw new IllegalStateException("Missing legacy field " + name);
+  }
+
   public static net.minecraft.network.chat.MutableComponent text(String value) {
     if (value == null) value = "";
-    /*? if < 1.17 {*/
+    /*? if < 1.19 {*/
     /*return new net.minecraft.network.chat.TextComponent(value);
     *//*?} else {*/
     return (net.minecraft.network.chat.MutableComponent)
@@ -1212,7 +1188,7 @@ public final class Compat {
 
   /**
    * Sends a custom payload (plugin message) to the player's client - the AuthInterop channel
-   * ({@code AUTH_CHANGED} broadcasts for proxy plugins, companion messages). Never throws.
+   * ({@code AUTH_CHANGED} broadcasts for proxy plugins). Never throws.
    *
    * <p>1.16-1.18 builds: direct, build-remapped {@code (ResourceLocation, FriendlyByteBuf)} packet.
    * The previous Class.forName lookups only matched a Mojang-named runtime that ALSO still had
@@ -1309,6 +1285,22 @@ public final class Compat {
           ((in.potenfyr.authcore.mixin.ClientConnectionAccessor) connection).authCore$getChannel();
       if (ch == null) return false;
       if (!ch.isOpen()) return true; // the player is leaving - nothing to report
+      /*? if !fabric && >= 1.21.11 && < 26.1 {*/
+      /*// Forge and NeoForge use Mojang names. ResourceLocation became Identifier in 1.21.11.
+      if ("minecraft:register".equals(channel)) return true;
+      final Object out;
+      final boolean withBytes = true;
+      try {
+        var payload = net.minecraft.network.protocol.common.custom.DiscardedPayload.class;
+        var idType = payload.getRecordComponents()[0].getType();
+        var id = idType.getMethod("tryParse", String.class).invoke(null, channel);
+        if (id == null) return true;
+        out = new net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket(
+            payload.getConstructor(idType).newInstance(id));
+      } catch (ReflectiveOperationException unavailable) {
+        return false;
+      }
+      *//*?} else {*/
       /*? if >= 1.21.11 {*/
       net.minecraft.resources.Identifier id = net.minecraft.resources.Identifier.tryParse(channel);
       /*?} else {*/
@@ -1335,6 +1327,7 @@ public final class Compat {
 
       final Object out = packet;
       final boolean withBytes = append;
+      /*?}*/
       ch.eventLoop()
           .execute(
               () -> {
@@ -1427,7 +1420,7 @@ public final class Compat {
             new net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket(title));
       /*?}*/
       return true;
-    } catch (RuntimeException err) {
+    } catch (RuntimeException | LinkageError err) {
       return false;
     }
   }
@@ -1454,7 +1447,7 @@ public final class Compat {
       if (strikethrough) style = style.withStrikethrough(true);
       if (obfuscate) style = style.withObfuscated(true);
       /*?}*/
-    } catch (RuntimeException ignored) {
+    } catch (RuntimeException | LinkageError ignored) {
       // could not apply style flags
     }
     return style;
@@ -1522,7 +1515,9 @@ public final class Compat {
    */
   public static ServerLevel playerLevel(ServerPlayer player) {
     if (player == null) return null;
-    /*? if < 1.20 {*/
+    /*? if forge && >= 1.17 && < 1.19 {*/
+    /*return entityLevel(player) instanceof ServerLevel level ? level : null;
+    *//*?} else if < 1.20 {*/
     /*try {
       return (ServerLevel) player.getLevel();
     } catch (Throwable ignored) {
@@ -1547,9 +1542,19 @@ public final class Compat {
     if (entity == null) return null;
     /*? if < 1.17 {*/
     /*return entity.level;
+    *//*?} else if forge && < 1.19 {*/
+    /*try {
+      return entity.getLevel();
+    } catch (NoSuchMethodError legacy) {
+      // Forge 1.17.1 used a different SRG name for getLevel.
+      Object level = legacyField(entity, "f_19853_");
+      return level instanceof net.minecraft.world.level.Level world ? world : null;
+    }
     *//*?} else if < 1.20 {*/
     /*try {
       return entity.getLevel();
+    } catch (NoSuchMethodError legacy) {
+      return (net.minecraft.world.level.Level) legacyField(entity, "field_6002");
     } catch (Throwable ignored) {
       return null;
     }
@@ -1892,7 +1897,8 @@ public final class Compat {
    * @return the verified profile, or {@code null} when Mojang does not confirm the session
    */
   public static com.mojang.authlib.GameProfile loginVerifyProfile(
-      Object server, String username, String digest, java.net.InetAddress address) {
+      Object server, String username, String digest, java.net.InetAddress address)
+      throws com.mojang.authlib.exceptions.AuthenticationUnavailableException {
     if (!(server instanceof MinecraftServer mc)) return null;
     try {
       Object sessionService = null;
@@ -1915,16 +1921,18 @@ public final class Compat {
       }
       if (sessionService == null) return null;
 
+      sessionService = in.potenfyr.authcore.security.SessionRoutes.wrap(sessionService);
       // authlib API (real, never-remapped names): hasJoinedServer(GameProfile|String, String, InetAddress)
       Object result = null;
       for (java.lang.reflect.Method m : sessionService.getClass().getMethods()) {
         if (!m.getName().equals("hasJoinedServer") || m.getParameterCount() != 3) continue;
         Class<?> first = m.getParameterTypes()[0];
-        if (first == String.class) result = m.invoke(sessionService, username, digest, address);
+        Object account;
+        if (first == String.class) account = username;
         else if (first == com.mojang.authlib.GameProfile.class)
-          result =
-              m.invoke(sessionService, new com.mojang.authlib.GameProfile(null, username), digest, address);
+          account = new com.mojang.authlib.GameProfile(null, username);
         else continue;
+        result = m.invoke(sessionService, account, digest, address);
         break;
       }
       if (result instanceof com.mojang.authlib.GameProfile profile) return profile;
@@ -1934,7 +1942,19 @@ public final class Compat {
         if (profile instanceof com.mojang.authlib.GameProfile gp) return gp;
       }
       return null;
+    } catch (java.lang.reflect.InvocationTargetException err) {
+      Throwable cause = err.getCause();
+      if (cause instanceof com.mojang.authlib.exceptions.AuthenticationUnavailableException outage) {
+        in.potenfyr.authcore.security.PremiumIdentity.warnSessionUnavailable(false);
+        if (!AuthCoreServer.config.session.acceptsOffline(false)) throw outage;
+        AuthCoreServer.LOGGER.login("{} | session service unavailable, continuing without premium proof",
+            in.potenfyr.authcore.util.Sanitizer.logDetail(username));
+      } else {
+        AuthCoreServer.LOGGER.login("Session check failed ({})", cause == null ? "unknown" : cause.getClass().getSimpleName());
+      }
+      return null;
     } catch (ReflectiveOperationException | RuntimeException | LinkageError err) {
+      AuthCoreServer.LOGGER.login("Session service integration failed ({})", err.getClass().getSimpleName());
       return null;
     }
   }
@@ -2341,6 +2361,8 @@ public final class Compat {
       *//*?} else {*/
       return player.getYRot();
       /*?}*/
+    } catch (NoSuchMethodError old) {
+      return (float) legacyField(player, "field_6031");
     } catch (RuntimeException | LinkageError legacy) {
       return 0f;
     }
@@ -2357,6 +2379,8 @@ public final class Compat {
       *//*?} else {*/
       return player.getXRot();
       /*?}*/
+    } catch (NoSuchMethodError old) {
+      return (float) legacyField(player, "field_5965");
     } catch (RuntimeException | LinkageError legacy) {
       return 0f;
     }
@@ -2735,6 +2759,8 @@ public final class Compat {
       *//*?} else {*/
       return player.getInventory();
       /*?}*/
+    } catch (NoSuchMethodError legacy) {
+      return (net.minecraft.world.entity.player.Inventory) legacyField(player, "field_7514");
     } catch (RuntimeException err) {
       return null;
     }
@@ -2772,6 +2798,8 @@ public final class Compat {
       *//*?} else {*/
       return player.getAbilities();
       /*?}*/
+    } catch (NoSuchMethodError legacy) {
+      return (net.minecraft.world.entity.player.Abilities) legacyField(player, "field_7503");
     } catch (RuntimeException err) {
       return null;
     }
@@ -2817,6 +2845,14 @@ public final class Compat {
   public static void changeGameMode(ServerPlayer player, net.minecraft.world.level.GameType mode) {
     try {
       player.setGameMode(mode);
+    } catch (NoSuchMethodError legacy) {
+      // Fabric 1.16 shares the 1.18 build but its intermediary setter returns void.
+      try {
+        ServerPlayer.class.getMethod("method_7336", net.minecraft.world.level.GameType.class)
+            .invoke(player, mode);
+      } catch (ReflectiveOperationException unavailable) {
+        throw legacy;
+      }
     } catch (RuntimeException ignored) {
       // could not change game mode
     }

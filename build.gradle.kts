@@ -356,6 +356,19 @@ sourceSets.main.get().java.srcDir(
 // would advertise a stale version after every bump.
 tasks.withType<ProcessResources>().configureEach {
     filesMatching("bungee.yml") { expand("version" to modVersion) }
+    val loaderMixin = when {
+        mod.isNeoforge && gameVersion == "26.4.1" -> "NeoForgeFilterMixin"
+        mod.isForge && gameVersion == "1.21.11" -> "ForgeExitMixin"
+        else -> null
+    }
+    if (loaderMixin != null) {
+        doLast {
+            val mixins = destinationDir.resolve("authcore.server.mixins.json")
+            val config = mixins.readText().replace("\"ClientDetailsMixin\"", "\"ClientDetailsMixin\", \"$loaderMixin\"")
+            check("\"$loaderMixin\"" in config)
+            mixins.writeText(config)
+        }
+    }
     // NeoForge 20.2-20.4 discovers mods through the old descriptor name.
     if (mod.isNeoforge && gameVersion == "1.21.11") {
         doLast {
@@ -364,6 +377,18 @@ tasks.withType<ProcessResources>().configureEach {
             // Early NeoForge requires a pack descriptor even for a server-only mod.
             destinationDir.resolve("pack.mcmeta").writeText(
                 """{"pack":{"description":"AuthCore server resources","pack_format":18,"supported_formats":[18,94],"min_format":18,"max_format":94}}""" + "\n"
+            )
+        }
+    }
+}
+
+// Forge 1.21.9+ rejects the generated half-open range. Keep the old data-pack
+// fields for 1.20.6–1.21.8 and include the newer min/max fields for 1.21.9+.
+if (mod.isForge && gameVersion == "1.21.11") {
+    tasks.withType<ProcessResources>().configureEach {
+        doLast {
+            destinationDir.resolve("pack.mcmeta").writeText(
+                """{"pack":{"description":"AuthCore server resources","pack_format":41,"supported_formats":[41,94],"min_format":41,"max_format":94}}""" + "\n"
             )
         }
     }

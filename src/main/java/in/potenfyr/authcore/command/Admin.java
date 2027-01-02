@@ -746,7 +746,7 @@ public class Admin {
       var auth = session.authentication;
       boolean online = AuthCoreServer.isServerOnline();
       boolean proxy = session.proxySupport.enabled;
-      boolean hybrid = online && auth.onlineModeHybrid && auth.allowOfflinePlayers && !proxy;
+      boolean hybrid = online && session.mixedLogin() && session.allowsOfflinePlayers() && !proxy;
       boolean handshake = AuthCoreServer.isPremiumVerificationEnabled() && !AuthCoreServer.premiumHandshakeUnavailable;
       if (!AuthCoreServer.isServerDetected()) {
         report.append("  [ERROR] Cannot determine online-mode. Check the running server.\n");
@@ -754,19 +754,36 @@ public class Admin {
       } else {
         report.append("  online-mode=").append(online).append(", policy=")
             .append(proxy ? "proxy" : hybrid ? "online hybrid" : online ? "vanilla" :
-                !auth.allowOfflinePlayers ? "verified only" : handshake ? "direct hybrid" : "password only")
-            .append(", premium-auto-login=").append(auth.premiumAutoLogin)
-            .append(", reserve-premium-names=").append(auth.reservePremiumNames).append('\n');
+                !session.allowsOfflinePlayers() ? "verified only" : handshake ? "direct hybrid" : "password only")
+            .append(", online-players=").append(session.onlinePlayers)
+            .append(", effective verified policy=").append(session.playerPolicy(true))
+            .append(", offline-players=").append(session.offlinePlayers)
+            .append(", mojang-auth=").append(session.routeNames())
+            .append(", normal reconnect (ms)=").append(session.timeoutMs)
+            .append(", automatic verified sign-in=").append(session.premiumAutoLogin())
+            .append(", profile protection=").append(session.reservePremiumNames()).append('\n');
         report.append("  UUIDs: ").append(proxy ? "check proxy forwarding" :
             online || (handshake && auth.premiumRealUuid) ? "verified Mojang IDs, offline IDs for password players" :
             "offline IDs, including verified players").append('\n');
+      }
+      if (!session.validLoginPolicy() || (!session.allowsOnlinePlayers() && !session.allowsOfflinePlayers())) {
+        report.append("  [ERROR] Check online-players, offline-players and mojang-auth in session.conf.\\n");
+        issues++;
+      }
+      if (session.passwordLess(true))
+        report.append("  Verified password-less requires a previously linked Minecraft profile and matching IP.\n");
+      if (session.passwordLess(false))
+        report.append("  [WARNING] Offline fingerprint login trusts shared IPs and reproducible client details. Use password on public servers.\n");
+      if (online && !session.allowsOnlinePlayers() && !hybrid) {
+        report.append("  [ERROR] No direct Java login route. Verified access is disabled and mixed access is off.\n");
+        issues++;
       }
       if (proxy && session.proxySupport.trustedProxies.isEmpty()) {
         report.append("  [ERROR] No trusted proxies configured. Forwarded IPs rejected.\n");
         issues++;
       }
-      if (!online && !handshake && (!auth.allowOfflinePlayers || auth.premiumRealUuid)) {
-        report.append("  [ERROR] No direct session verification. Check proxy, runtime and premium-auto-login.\n");
+      if (!online && !handshake && (!session.allowsOfflinePlayers() || auth.premiumRealUuid)) {
+        report.append("  [ERROR] No direct session verification. Check proxy, runtime and mojang-auth.\n");
         issues++;
       }
       if (!online && handshake && auth.premiumRealUuid)
@@ -780,12 +797,12 @@ public class Admin {
       report.append("  Dry run, no changes. ");
       switch (target) {
         case "premium" -> {
-          report.append("Use online-mode=true, online-mode-hybrid=false and proxy-support.enabled=false.\n");
-          if (!online || auth.onlineModeHybrid || proxy) issues++;
+          report.append("Use online-mode=true, session.offline-players=disable and proxy-support.enabled=false.\n");
+          if (!online || !session.allowsOnlinePlayers() || session.mixedLogin() || proxy) issues++;
         }
         case "hybrid" -> {
-          report.append("Use online-mode=false, allow-offline-players=true, premium-auto-login=true and proxy-support.enabled=false. Review premium-real-uuid before switching.\n");
-          if (online || !auth.allowOfflinePlayers || !handshake) issues++;
+          report.append("Use online-mode=false, session.offline-players=password and proxy-support.enabled=false. Review premium-real-uuid before switching.\n");
+          if (online || !session.allowsOnlinePlayers() || !session.allowsOfflinePlayers() || !handshake) issues++;
         }
         case "proxy" -> {
           report.append("Use online-mode=false, enable proxy-support, list trusted-proxies and restrict backend access. Verify forwarding at the proxy.\n");
@@ -976,9 +993,6 @@ public class Admin {
       // effect after a restart (or by accident on the next honeypot hit).
       in.potenfyr.authcore.security.IpRules.load();
 
-      // Rotate the per-server companion attestation key on reload (invalidates all pending
-      // challenges - a live key change forces fresh re-attestation).
-      in.potenfyr.authcore.security.AttestationKeyManager.rotate();
 
       if (player != null)
         return AuthCoreServer.LOGGER.toUser(
@@ -1464,10 +1478,6 @@ public class Admin {
                     + in.potenfyr.authcore.security.ClientGuard.profile(user.uuid).brand
                     + ", settings="
                     + in.potenfyr.authcore.security.ClientGuard.profile(user.uuid).settingsSeen
-                    + ", companion="
-                    + in.potenfyr.authcore.security.ClientGuard.profile(user.uuid).claimsCompanion
-                    + "/"
-                    + in.potenfyr.authcore.security.ClientGuard.profile(user.uuid).attestationOk
                     + ")"
                 : "untracked (offline)",
             in.potenfyr.authcore.security.ClientGuard.profile(user.uuid) != null

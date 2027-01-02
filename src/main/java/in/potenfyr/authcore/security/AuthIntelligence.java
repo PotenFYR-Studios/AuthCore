@@ -16,7 +16,7 @@ import in.potenfyr.authcore.models.User;
  * bounded no matter how many attempts arrive.
  *
  * <p>Detections: password spraying, per-IP login floods, 2FA brute force, guess-then-success
- * logins, mass registration, session-token replay and post-login account takeover patterns.
+ * logins, mass registration and post-login account takeover patterns.
  * All configurable under {@code session.auth-intelligence}.
  */
 public final class AuthIntelligence {
@@ -426,26 +426,6 @@ public final class AuthIntelligence {
   }
 
   // ------------------------------------------------------------------ session
-
-  /** Called when a session token is claimed. Detects token replay from a different IP. */
-  public static void recordSessionClaim(User user, String claimIp) {
-    Config.Session.AuthIntelligenceConfig cfg = config();
-    if (cfg == null || user == null || claimIp == null || claimIp.isBlank()) return;
-    if (!cfg.sessionReplay.enabled) return;
-    String issuedIp = user.lastLoginIp;
-    AuthCoreServer.LOGGER.debug(
-        false,
-        "{} | session token claimed from {} (issued to {})",
-        user.username,
-        claimIp,
-        issuedIp == null || issuedIp.isBlank() ? "unknown" : issuedIp);
-    if (issuedIp != null && !issuedIp.isBlank() && !issuedIp.equals(claimIp)) {
-      alert(
-          "SESSION_REPLAY",
-          "**" + user.username + "** presented a session token from `" + claimIp
-              + "` but the session was issued to `" + issuedIp + "` (possible token theft).");
-    }
-  }
 
   // ------------------------------------------------------------------ account changes
 

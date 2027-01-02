@@ -393,7 +393,7 @@ public class Account {
    * {@code require-mfa-for-sensitive} is on. Premium accounts without a password are proven by
    * Mojang and pass the first check. Sends the denial message itself.
    */
-  private static boolean sensitiveStepUp(User user, ServerPlayer player, String action) {
+  static boolean sensitiveStepUp(User user, ServerPlayer player, String action) {
     if (user.password != null && !user.passwordProvenOn(player.connection)) {
       in.potenfyr.authcore.security.SecurityLog.log(
           "REAUTH_REQUIRED", user.username + " tried " + action + " in a resumed session");

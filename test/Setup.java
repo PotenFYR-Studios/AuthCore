@@ -28,9 +28,10 @@ class Setup {
     if (mixed && online) System.out.println("server.properties enforce-secure-profile=false");
     System.out.println("session.proxy-support.enabled=" + proxy);
     if (proxy) System.out.println("Restrict backend access and configure trusted-proxies before use.");
-    System.out.println("session.authentication { online-mode-hybrid=" + (online && mixed)
-        + ", premium-auto-login=" + mixed + ", allow-offline-players=" + (mixed || proxy)
-        + ", premium-real-uuid=" + real + " }");
+    System.out.println("session.online-players=" + (proxy ? "disable" : "auth"));
+    System.out.println("session.offline-players=" + (proxy ? "server" : mixed ? "password" : "disable"));
+    System.out.println("session.mojang-auth=[" + (mixed || online ? "session" : "none") + "]");
+    System.out.println("session.authentication.premium-real-uuid=" + real);
     var names = new HashSet<String>();
     int review = 0;
     try (var db = DriverManager.getConnection("jdbc:sqlite:" + Path.of(args[0]).toRealPath().toUri() + "?mode=ro");

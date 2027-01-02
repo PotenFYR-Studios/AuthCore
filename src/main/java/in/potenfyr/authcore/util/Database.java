@@ -349,6 +349,9 @@ public class Database {
               + "           registeredMs BIGINT\n"
               + "       )");
 
+      stmt.execute("CREATE TABLE IF NOT EXISTS VERIFIED_LOGINS (" + uuidColumn
+          + ", proof VARCHAR(64) NOT NULL)");
+
       stmt.execute(
           "CREATE TABLE IF NOT EXISTS LOGIN_HISTORY (\n"
               + "           "

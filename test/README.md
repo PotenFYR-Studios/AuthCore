@@ -35,7 +35,7 @@ fallbacks), password generation, email recovery anti-abuse (account-bound codes)
 IP-forwarding spoof guard, trusted-proxy source + IPv4/IPv6 CIDR validation, ip-rules parsing, Velocity modern
 forwarding (HMAC), proxy auth gate (fail-closed), proxy config parsing strictness,
 interop message parsing (proxy <-> backend), proxy-side session cache, device
-fingerprints, attestation keys, concurrent-farm / look-pattern / login-timing bot
+fingerprints, verified login bindings, concurrent-farm / look-pattern / login-timing bot
 detection, packet-sequence validation, Minecraft version detection, and the premium identity
 rules for offline-mode servers (real-UUID decision, in-file UUID rewrite, player-data move).
 
@@ -136,3 +136,20 @@ The seven build targets produce 15 jars. `--all` schedules **100 combinations ac
 The 1.16.5, 1.18.2 and 1.20.1 Forge builds package libraries directly because Forge 36 through 39 lack JarJar and Forge 41 fails to open nested jars on dedicated servers. CI runs `LegacyForgeJarTest.java` on Java 17 with just the finished jar to check the manifest, Configurate, all three JDBC drivers and an in-memory SQLite query. The [Forge 1.16.5 build](../README.md#experimental-forge-1165) requires extra Java 17 flags. CI checks protocol 754 in offline and online modes with Forge 36.2.42.
 
 The login flow changed in 1.20.2 and Forge switched from SRG to Mojang names in 1.20.6. The 1.21.11 group shares a test job across loaders while keeping the narrower `1.20.6-1.21` Forge filename. `--groups 1.20.6-1.21` still selects only Forge. For Forge 1.20.2 through 1.20.4, use `--groups 1.20.2-1.20.4`. The `26.4.1` group tests protocols 778 and 779 with `--all`.
+
+
+### Offline fingerprint checks
+
+The migration suite checks exact matches, revocation, missing client data and separation from verified links.
+Run `in.potenfyr.authcore.mixin.ClientDetailsTest` separately with the mapped 26.3 classes, test server stub
+and test libraries. It feeds real settings and brand packets in both orders and checks that captures stay
+connection-local and disabled by default and behind a proxy. This does not apply the mixin at runtime.
+
+
+### Local 1.0.3 server verification (January 2, 2027)
+
+[Results and SHA-256 hashes](verified-1.0.3.csv) cover 42 Fabric, 34 Forge and 24 NeoForge boots, one at a time on Windows. Each row identifies the exact JAR, loader and Java major version. Fabric 1.16.4 used Fabric API `0.42.0+1.16` after `0.29.3+1.16` retained login listeners. NeoForge 26.4.1 also passed separate repeat runs on 26.4.1.7-beta and 26.4.1.9-beta.
+
+Each fresh loopback server ran config validation and 21 simulation checks. A local protocol client registered with a password, then reconnected five times with the same offline UUID and IP. Matching settings and brand resumed the account three times. Changing the view distance or brand separately kept the account in the restricted lobby. Each server saved and exited cleanly.
+
+The histogram columns show live counts after forced GC before login, after two disconnects, after six and, when needed, after cooldown. The final sample had no ClientGuard profiles, player and listener counts within the warm baseline, and less than 32 MiB of heap growth over the second sample. This short retention check does not establish long-term memory stability. These runs used synthetic offline clients. They did not exercise signed Microsoft sessions or prove ownership of an offline identity.

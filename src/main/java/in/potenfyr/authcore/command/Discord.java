@@ -57,6 +57,8 @@ public class Discord {
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserInvalidCredentials);
 
+      if (!Account.sensitiveStepUp(user, player, "/discord link")) return 0;
+
       if (user.discordId != null && !user.discordId.isEmpty())
         return AuthCoreServer.LOGGER.toUser(
             1,
@@ -101,6 +103,8 @@ public class Discord {
       if (user == null)
         return AuthCoreServer.LOGGER.toUser(
             1, player.connection, AuthCoreServer.messages.promptUserInvalidCredentials);
+
+      if (!Account.sensitiveStepUp(user, player, "/discord unlink")) return 0;
 
       if (user.discordId == null || user.discordId.isEmpty())
         return AuthCoreServer.LOGGER.toUser(

@@ -50,12 +50,16 @@ public class Lobby {
     /*? if < 1.17 {*/
     /*return player.removed;
     *//*?} else {*/
-    return player.isRemoved();
+    try {
+      return player.isRemoved();
+    } catch (NoSuchMethodError legacy) {
+      return (boolean) in.potenfyr.authcore.compat.Compat.legacyField(player, "field_5988");
+    }
     /*?}*/
   }
 
   private static void restoreSaturation(ServerPlayer player, float saturation) {
-    /*? if < 1.17 {*/
+    /*? if < 1.19 {*/
     /*// FoodData.setSaturation is stripped on the 1.16.5 dedicated server.
     var food = player.getFoodData();
     var tag = new net.minecraft.nbt.CompoundTag();
@@ -102,6 +106,46 @@ public class Lobby {
       APPLYING_LIMBO_EFFECTS.set(Boolean.FALSE);
     }
   }
+
+  /*? if >= 1.20.5 && < 26.1 && !forge {*/
+  // Before 1.20.5 the range jar encounters raw effects instead of registry holders.
+  private static final class LegacyEffects {
+    static final java.lang.reflect.Constructor<MobEffectInstance> constructor = findConstructor();
+
+    private static java.lang.reflect.Constructor<MobEffectInstance> findConstructor() {
+      try {
+        return MobEffectInstance.class.getConstructor(net.minecraft.world.effect.MobEffect.class,
+            int.class, int.class, boolean.class, boolean.class);
+      } catch (NoSuchMethodException holders) {
+        return null;
+      }
+    }
+
+    static MobEffectInstance create(boolean blind) {
+      if (constructor == null)
+        return new MobEffectInstance(blind ? MobEffects.BLINDNESS : MobEffects.INVISIBILITY,
+            Integer.MAX_VALUE, 1, false, false);
+      try {
+        java.lang.reflect.Field field;
+        try {
+          field = MobEffects.class.getField(blind ? "BLINDNESS" : "INVISIBILITY");
+        } catch (NoSuchFieldException mapped) {
+          field = MobEffects.class.getField(blind ? "field_5919" : "field_5905");
+        }
+        return constructor.newInstance(field.get(null), Integer.MAX_VALUE, 1, false, false);
+      } catch (ReflectiveOperationException unavailable) {
+        throw new IllegalStateException(unavailable);
+      }
+    }
+  }
+
+  public static void ensureLimboEffects(ServerPlayer player, boolean invisible, boolean blind) {
+    if (invisible && !player.isInvisible()) applyLimboEffect(player, LegacyEffects.create(false));
+    if (blind && player.getActiveEffects().stream().noneMatch(
+        e -> "effect.minecraft.blindness".equals(e.getDescriptionId())))
+      applyLimboEffect(player, LegacyEffects.create(true));
+  }
+  /*?}*/
 
   /** The saved state of the player before they were moved into the lobby. */
   public Snapshot snapshot;
@@ -724,15 +768,6 @@ public class Lobby {
 
     if (timeout.enabled) this.handleTimeout(timeoutMs);
 
-    // Client companion: open its in-game login/register GUI. The protocol marker existed but was
-    // never sent, so the companion GUI never opened on its own.
-    try {
-      in.potenfyr.authcore.network.AuthInterop.sendCompanion(
-          player, in.potenfyr.authcore.security.ClientGuard.MSG_IN_LOBBY);
-    } catch (RuntimeException | LinkageError ignored) {
-      // companion signalling is best-effort
-    }
-
     // Handle 2FA: generate a TOTP secret and send the setup link on first join
     if (!user.isRegistered.get()
         && AuthCoreServer.config.session.authentication.allowTOTPSupport
@@ -1244,16 +1279,6 @@ public class Lobby {
       // snapshot cleanup is best-effort
     }
 
-    // Client companion: close its login GUI.
-    if (player != null) {
-      try {
-        in.potenfyr.authcore.network.AuthInterop.sendCompanion(
-            player, in.potenfyr.authcore.security.ClientGuard.MSG_OUT_OF_LOBBY);
-      } catch (RuntimeException | LinkageError ignored) {
-        // companion signalling is best-effort
-      }
-    }
-
     AuthCoreServer.LOGGER.debug(
         false, "{} has been taken out from the lobby/restricted mode!", this.user.username);
 
@@ -1630,7 +1655,11 @@ public class Lobby {
       }
 
       // --- APPLY LOBBY EFFECTS ---
-      if (AuthCoreServer.config.lobby.invisibleUnauthorized)
+      /*? if >= 1.20.5 && < 26.1 && !forge {*/
+      ensureLimboEffects(player, AuthCoreServer.config.lobby.invisibleUnauthorized,
+          AuthCoreServer.config.lobby.applyBlindnessEffect);
+      /*?} else {*/
+      /*if (AuthCoreServer.config.lobby.invisibleUnauthorized)
         applyLimboEffect(
             player,
             new MobEffectInstance(
@@ -1640,6 +1669,7 @@ public class Lobby {
         applyLimboEffect(
             player,
             new MobEffectInstance(MobEffects.BLINDNESS, Integer.MAX_VALUE, 1, false, false));
+      *//*?}*/
 
       // --- DAMAGE PROTECTION ---
       if (AuthCoreServer.config.lobby.preventDamage) {

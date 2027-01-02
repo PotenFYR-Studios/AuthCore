@@ -39,7 +39,6 @@ public class AuthCoreSecurityTests {
     testSessionCache();
     testDeviceFingerprint();
     testTimeManager();
-    testAttestationKey();
     testConcurrentFarmDetection();
     testLookPatternDetection();
     testLoginTimingDetection();
@@ -55,6 +54,7 @@ public class AuthCoreSecurityTests {
     testRateLimiterHardening();
     testAccountBoundRecovery();
     testCommandTreePruning();
+    testLoginModes();
     testPremiumIdentity();
     testItemUseCallbackResult();
 
@@ -233,6 +233,86 @@ public class AuthCoreSecurityTests {
     check("disabled timeout has no displayed limit", timeout.forLatency(700) == 0);
   }
 
+  private static void testLoginModes() {
+    Config.Session session = new Config.Session();
+    var reasons = new in.potenfyr.authcore.models.Messages.LoginDenials();
+    check("strict online rejects offline clients", reasons.onlineOnly.equals(reasons.denied(session, true, false)));
+    check("strict online service outage", reasons.outageOnlineOnly.equals(reasons.unavailable(session, true)));
+    check("offline server allows local clients by default", reasons.denied(session, false, false) == null);
+    check("normal verified session", reasons.denied(session, true, true) == null);
+    check("server follows vanilla by default", !session.mixedLogin() && session.allowsOfflinePlayers()
+        && !session.passwordLess(false) && session.premiumAutoLogin() && session.verifiesPremium());
+    check("normal offline reconnect follows timeout", session.reconnectWindowMs(false) == session.timeoutMs
+        && session.reconnectWindowMs(true) == 0);
+    session.onlinePlayers = "enable";
+    check("legacy verified policy requires migration", !session.validLoginPolicy());
+    session.onlinePlayers = "auth";
+    session.offlinePlayers = "enable";
+    check("legacy offline policy cannot open mixed access", !session.validLoginPolicy() && !session.mixedLogin());
+    session.onlinePlayers = "password";
+    session.offlinePlayers = "password";
+    check("mixed server accepts both routes", reasons.denied(session, true, false) == null
+        && reasons.denied(session, true, true) == null && reasons.outageReconnect.equals(reasons.unavailable(session, true)));
+    check("password never resumes", session.reconnectWindowMs(true) == 0 && session.reconnectWindowMs(false) == 0);
+    check("password for both still verifies", session.mixedLogin() && session.verifiesPremium()
+        && session.allowsOnlinePlayers() && session.allowsOfflinePlayers()
+        && !session.premiumAutoLogin() && !session.passwordLess(true) && !session.passwordLess(false));
+    session.onlinePlayers = "disable";
+    session.offlinePlayers = "password-less";
+    check("verified access disabled", reasons.verifiedDisabled.equals(reasons.denied(session, false, true)));
+    check("disabled verified route still checks", session.verifiesPremium()
+        && !session.allowsOnlinePlayers() && session.validLoginPolicy() && session.passwordLess(false));
+    session.onlinePlayers = "password-less";
+    check("password-less never enables fresh premium auto-login", session.passwordLess(true)
+        && session.passwordLess(false) && !session.premiumAutoLogin());
+    check("linked identity independent of normal reconnect timers", session.reconnectWindowMs(true) == 0
+        && session.reconnectWindowMs(false) == 0 && session.passwordLess(true) && session.passwordLess(false));
+    session.offlinePlayers = "auth";
+    check("auth cannot sign in unverified players", !session.validLoginPolicy() && !session.allowsOfflinePlayers());
+    session.onlinePlayers = "auth";
+    session.offlinePlayers = "disable";
+    reasons.outageOfflineDisabled = "Custom service outage";
+    for (boolean online : new boolean[] {false, true}) {
+      check("offline access disabled", reasons.offlineDisabled.equals(reasons.denied(session, online, false)));
+      check("custom outage with offline disabled", "Custom service outage".equals(reasons.unavailable(session, online)));
+    }
+    check("verified only", session.premiumAutoLogin() && !session.allowsOfflinePlayers() && !session.mixedLogin());
+    session.mojangAuth = java.util.List.of("none");
+    check("no usable route", reasons.noRoute.equals(reasons.denied(session, false, false)));
+    check("local only", session.validLoginPolicy() && !session.verifiesPremium());
+    for (var routes : java.util.List.of(java.util.List.of("none"), java.util.List.of("none", "profile"))) {
+      session.mojangAuth = routes;
+      check("auth without session proof requires password", session.allowsOnlinePlayers()
+          && "password".equals(session.playerPolicy(true)) && !session.premiumAutoLogin()
+          && "disable".equals(session.playerPolicy(false)) && reasons.denied(session, true, true) == null);
+    }
+    session.mojangAuth = java.util.List.of("session");
+    check("session restores configured auth", session.premiumAutoLogin());
+    check("single check", session.validLoginPolicy() && session.verifiesPremium() && !session.retrySession());
+    session.mojangAuth = java.util.List.of("session", "retry");
+    check("bounded retry", session.validLoginPolicy() && session.retrySession());
+    session.mojangAuth = java.util.List.of("session", "retry", "profile");
+    check("profile fallback protects names", session.validLoginPolicy() && session.reservePremiumNames()
+        && session.retrySession() && session.verifiesPremium());
+    session.mojangAuth = java.util.List.of("none", "profile");
+    check("profile lookup is never session proof", session.validLoginPolicy() && session.reservePremiumNames()
+        && !session.verifiesPremium() && !session.retrySession());
+    session.mojangAuth = java.util.List.of("session", "http://127.0.0.1:3128", "socks://localhost:1080", "profile");
+    check("two ordered fallbacks with private endpoints", session.validLoginPolicy()
+        && session.routeNames().equals("[session, http, socks, profile]"));
+    for (String invalid : java.util.List.of("http://user:secret@host:80", "socks://host:0", "http://host:8080/path",
+        "http://host", "http://host:65536", "https://example.com:443", "profile", "none")) {
+      session.mojangAuth = java.util.List.of("session", invalid, "retry");
+      check("reject invalid session route", !session.validLoginPolicy() && "invalid".equals(session.routeNames()));
+    }
+    session.mojangAuth = java.util.List.of("none", "session");
+    check("conflicting routes rejected", !session.validLoginPolicy());
+    session.mojangAuth = java.util.List.of("session");
+    session.offlinePlayers = "typo";
+    check("invalid policy message", reasons.invalidPolicy.equals(reasons.denied(session, true, true)));
+    check("unknown access denied", !session.validLoginPolicy() && !session.allowsOfflinePlayers());
+  }
+
   private static void testPremiumIdentity() {
     System.out.println("== Premium identity (premium-skins / premium-real-uuid) ==");
     java.util.UUID offline =
@@ -242,6 +322,11 @@ public class AuthCoreSecurityTests {
     java.util.UUID other = java.util.UUID.fromString("853c80ef-3c37-49fd-aa49-938b674adae6");
 
     check("a Mojang uuid is recognised as real", PremiumIdentity.isRealUuid(real));
+    int warnings = in.potenfyr.authcore.AuthCoreServer.LOGGER.warnings;
+    PremiumIdentity.warnSessionUnavailable(true);
+    PremiumIdentity.warnSessionUnavailable(true);
+    check("an outage produces one warning across consecutive logins",
+        in.potenfyr.authcore.AuthCoreServer.LOGGER.warnings == warnings + 1);
     check("passwordless premium account requires verification even during an outage",
         PremiumIdentity.requiresVerifiedSession(true, false, false, offline));
     check("stored real identity requires verification in real UUID mode",
@@ -957,21 +1042,6 @@ public class AuthCoreSecurityTests {
   // ------------------------------------------------------------------
   // Detection hardening tests (post-1.0.0)
 
-  private static void testAttestationKey() {
-    System.out.println("== Attestation key ==");
-    // AttestationKeyManager is a static singleton that loads from disk.
-    // In standalone tests, configPath is null so the key is generated in-memory.
-    in.potenfyr.authcore.security.AttestationKeyManager.ensureLoaded();
-    String key = in.potenfyr.authcore.security.AttestationKeyManager.get();
-    check("attestation key loaded (non-null)", key != null);
-    check("attestation key is 64 hex chars (32 bytes)", key != null && key.matches("[0-9a-f]{64}"));
-    // Rotation produces a new key
-    String first = key;
-    in.potenfyr.authcore.security.AttestationKeyManager.rotate();
-    String second = in.potenfyr.authcore.security.AttestationKeyManager.get();
-    check("key rotation produces a new key", first != null && second != null && !first.equals(second));
-  }
-
   private static void testConcurrentFarmDetection() {
     System.out.println("== Concurrent-farm detection ==");
     // checkConcurrentFarm is a public static method - it should not throw
@@ -987,6 +1057,14 @@ public class AuthCoreSecurityTests {
       in.potenfyr.authcore.security.ClientGuard.checkConcurrentFarm("10.0.0.1", "Player2");
       in.potenfyr.authcore.security.ClientGuard.checkConcurrentFarm("10.0.0.1", "Player3");
       check("concurrent farm tracking (3 distinct usernames)", true);
+      var field = in.potenfyr.authcore.security.ClientGuard.class.getDeclaredField("IP_RECENT_USERNAMES");
+      field.setAccessible(true);
+      var entries = (java.util.Map<?, ?>) field.get(null);
+      for (int i = 0; i < 4200; i++)
+        in.potenfyr.authcore.security.ClientGuard.checkConcurrentFarm("test-" + i, "Alice");
+      in.potenfyr.authcore.security.ClientGuard.checkConcurrentFarm("test-4199", "Alice");
+      check("farm tracking caps addresses and deduplicates names",
+          entries.size() <= 4096 && ((java.util.Map<?, ?>) entries.get("test-4199")).size() == 1);
     } catch (Exception e) {
       check("concurrent farm tracking (3 distinct usernames)", false);
     }
